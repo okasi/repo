@@ -30,7 +30,7 @@ static void XLoadPrefs(void) {
     void (^apply)(void) = ^{
         double old = xSpeed;
         xPrefs = p;
-        xSpeed = (s >= 0.25 && s <= 10) ? s : 1;
+        xSpeed = (s >= 0.25 && s <= 10) ? MIN(s, OK_MAX_SPEED) : 1;
         xKeep = [NSSet setWithArray:[keep isKindOfClass:NSArray.class] ? keep : @[]];
         if (xSpeed != old) XReapplySpeed();
     };

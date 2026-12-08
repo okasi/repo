@@ -45,7 +45,7 @@ static inline NSDictionary *OKDefaults(void) {
         @"spoofVersionInApps": @NO,
         @"containersEnabled": @YES,
         // Look & feel (SpringBoard)
-        @"animSpeed": @1.0,             // 1, 1.5, 2, 3
+        @"animSpeed": @1.0,             // 1, 1.5, 2, 2.5 (OK_MAX_SPEED)
         @"animInApps": @YES,
         @"themingEnabled": @NO,         // Anemone-style icon themes
         @"themes": @[],                 // enabled theme names, highest priority first            // apply animSpeed inside apps too
@@ -93,6 +93,9 @@ static inline NSDictionary *OKReadLegacyPrefs(void) {
     }
     return d;
 }
+
+// Fastest Animation Speed; older settings may hold 3, which counts as this.
+#define OK_MAX_SPEED 2.5
 
 static inline NSDictionary *OKReadPrefs(void) {
     NSMutableDictionary *d = [OKDefaults() mutableCopy];

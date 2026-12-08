@@ -422,6 +422,7 @@ static int OKSetCLI(int argc, char *argv[]) {
     if ([raw isEqual:@"true"] || [raw isEqual:@"yes"]) val = @YES;
     else if ([raw isEqual:@"false"] || [raw isEqual:@"no"]) val = @NO;
     else if ([raw rangeOfString:@"^-?[0-9]+$" options:NSRegularExpressionSearch].location != NSNotFound) val = @(raw.integerValue);
+    else if ([raw rangeOfString:@"^-?[0-9]*\\.[0-9]+$" options:NSRegularExpressionSearch].location != NSNotFound) val = @(raw.doubleValue);
     else val = raw;
     if (!OKDefaults()[key]) fprintf(stderr, "warning: %s is not a known setting\n", argv[2]);
     CFPreferencesSetValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)val, (__bridge CFStringRef)OK_DOMAIN, CFSTR("mobile"), kCFPreferencesAnyHost);
@@ -451,6 +452,13 @@ int main(int argc, char *argv[]) {
         if (![cmd isEqual:@"daemon"]) { fprintf(stderr, "usage: okctl daemon | apply | teardown | status | clean | battery | set <key> <value> | containers [list|new|switch|delete]\n"); return 1; }
 
         OKLog(@"okctl daemon starting");
+        // Animation Speed's fastest option went from 3x to 2.5x: move old settings to it.
+        id sp = OKReadPrefs()[@"animSpeed"];
+        if ([sp respondsToSelector:@selector(doubleValue)] && [sp doubleValue] > OK_MAX_SPEED) {
+            CFPreferencesSetValue(CFSTR("animSpeed"), (__bridge CFPropertyListRef)@(OK_MAX_SPEED), (__bridge CFStringRef)OK_DOMAIN, CFSTR("mobile"), kCFPreferencesAnyHost);
+            CFPreferencesSynchronize((__bridge CFStringRef)OK_DOMAIN, CFSTR("mobile"), kCFPreferencesAnyHost);
+            OKWriteSetting(@"animSpeed", @(OK_MAX_SPEED));
+        }
         // Settings from before the mirror existed.
         if (![[NSFileManager defaultManager] fileExistsAtPath:OK_SETTINGS_PATH]) {
             NSDictionary *legacy = OKReadLegacyPrefs();
