@@ -8,6 +8,7 @@
 #import <os/log.h>
 #include <notify.h>
 #include <dlfcn.h>
+#import <objc/runtime.h>
 #import "../../Shared/OKContainersState.h"
 
 static os_log_t gLog;
@@ -193,7 +194,7 @@ static BOOL OKIsUserApp(NSString *bid) {
     return [p.applicationType isEqualToString:@"User"];
 }
 
-%group SpringBoard
+%group SBContainers
 
 %hook SBIconView
 - (NSArray *)applicationShortcutItems {
@@ -218,7 +219,9 @@ static BOOL OKIsUserApp(NSString *bid) {
     %orig;
 }
 %end
+%end
 
+%group SBBadge
 %hook SBApplication
 - (id)badgeValue {
     if (OKBool(gPrefs, @"hideOTABadge") && [[self bundleIdentifier] isEqualToString:@"com.apple.Preferences"]) return nil;
@@ -238,15 +241,17 @@ static BOOL OKIsUserApp(NSString *bid) {
 @property (copy) NSString *identifier;
 @end
 
-%group Preferences
-
+// iOS 15-17: UIKit Settings. PreferencesAppController lives in the app binary.
+%group PrefsBadge
 %hook PreferencesAppController
 - (void)updateSoftwareUpdateBadgeOnSpecifier:(id)specifier {
     if (OKBool(gPrefs, @"hideOTABadge")) return;
     %orig;
 }
 %end
+%end
 
+%group PrefsRootList
 %hook PSUIPrefsListController
 - (NSMutableArray *)specifiers {
     NSMutableArray *specs = %orig;
@@ -260,7 +265,43 @@ static BOOL OKIsUserApp(NSString *bid) {
     return specs;
 }
 %end
+%end
 
+// iOS 15-18: the General badge comes from SoftwareUpdateSettingsUI's
+// SUSUISettingsIsBadgedForSoftwareUpdate(), which asks this method; the
+// "Update Available" row is a CoreFollowUp item posted by SoftwareUpdateServices.
+@interface FLFollowUpItem : NSObject
+@property (copy) NSString *uniqueIdentifier;
+@end
+
+static BOOL OKIsOTAFollowUp(FLFollowUpItem *item) {
+    NSString *uid = [item respondsToSelector:@selector(uniqueIdentifier)] ? item.uniqueIdentifier : nil;
+    return [uid hasPrefix:@"com.apple.SoftwareUpdateServices.followup"];
+}
+
+static NSArray *OKFilterFollowUps(NSArray *items) {
+    if (!OKBool(gPrefs, @"hideOTABadge") || ![items isKindOfClass:[NSArray class]]) return items;
+    NSIndexSet *keep = [items indexesOfObjectsPassingTest:^BOOL(id item, NSUInteger i, BOOL *stop) { return !OKIsOTAFollowUp(item); }];
+    return keep.count == items.count ? items : [items objectsAtIndexes:keep];
+}
+
+%group PrefsSUBadge
+%hook SUSFollowUpController
+- (BOOL)isBadgeOnlyFollowUpCurrentlyBeingPresented {
+    if (OKBool(gPrefs, @"hideOTABadge")) return NO;
+    return %orig;
+}
+%end
+%end
+
+%group PrefsFollowUps
+%hook FLFollowUpController
+- (NSArray *)pendingFollowUpItems:(id *)error { return OKFilterFollowUps(%orig); }
+- (void)pendingFollowUpItemsWithCompletion:(void (^)(NSArray *, NSError *))completion {
+    if (!completion) { %orig; return; }
+    %orig(^(NSArray *items, NSError *err) { completion(OKFilterFollowUps(items), err); });
+}
+%end
 %end
 
 #pragma mark - appstored
@@ -320,16 +361,78 @@ static NSURLRequest *OKRewrite(NSURLRequest *req) {
 %end
 %end
 
+%group installd18
+%hook MIBundle
+- (BOOL)_isMinimumOSVersion:(id)minimum applicableToOSVersion:(id)version requiredOS:(unsigned long long)required error:(id *)error {
+    if (OKBool(gPrefs, @"allowNewerApps")) return YES;
+    return %orig;
+}
+%end
+%end
+
+// Hook a group only when every method it touches exists with the expected
+// type encoding, so a changed iOS version disables that feature instead of
+// crashing the process.
+static BOOL OKHas(NSString *cls, SEL sel, BOOL meta, const char *types) {
+    Class c = NSClassFromString(cls);
+    if (meta) c = object_getClass(c);
+    Method m = c ? class_getInstanceMethod(c, sel) : NULL;
+    if (!m) { os_log(gLog, "skip %{public}@ %{public}s: missing", cls, sel_getName(sel)); return NO; }
+    if (types) {
+        // Compare only the return and argument type characters, not the frame offsets.
+        char ret[8] = {0};
+        method_getReturnType(m, ret, sizeof(ret));
+        if (ret[0] != types[0]) { os_log(gLog, "skip %{public}@ %{public}s: returns %{public}s", cls, sel_getName(sel), ret); return NO; }
+        unsigned n = method_getNumberOfArguments(m);
+        if (n != strlen(types) - 1 + 2) { os_log(gLog, "skip %{public}@ %{public}s: %u args", cls, sel_getName(sel), n); return NO; }
+        for (unsigned i = 2; i < n; i++) {
+            char a[8] = {0};
+            method_getArgumentType(m, i, a, sizeof(a));
+            char want = types[i - 1];
+            if (a[0] != want && !(want == '@' && a[0] == '^')) { os_log(gLog, "skip %{public}@ %{public}s: arg %u is %{public}s", cls, sel_getName(sel), i, a); return NO; }
+        }
+    }
+    return YES;
+}
+
 %ctor {
     gLog = os_log_create("com.okasi.okasikit", "system");
     OKLoadPrefs();
     int token;
-    notify_register_dispatch(OK_NOTIFY_APPLY, &token, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^(int t) { OKLoadPrefs(); });
+    // Settings posts this right after writing; give cfprefsd time to flush the plist.
+    notify_register_dispatch(OK_NOTIFY_APPLY, &token, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^(int t) {
+        OKLoadPrefs();
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ OKLoadPrefs(); });
+    });
 
     NSString *proc = [NSProcessInfo processInfo].processName;
-    if ([proc isEqualToString:@"SpringBoard"]) %init(SpringBoard);
-    else if ([proc isEqualToString:@"Preferences"]) %init(Preferences);
-    else if ([proc isEqualToString:@"appstored"]) %init(appstored);
-    else if ([proc isEqualToString:@"installd"]) %init(installd);
-    os_log(gLog, "OKSystem loaded in %{public}@", proc);
+    if ([proc isEqualToString:@"SpringBoard"]) {
+        if (OKHas(@"SBIconView", @selector(applicationShortcutItems), NO, "@")
+            && OKHas(@"SBIconView", @selector(activateShortcut:withBundleIdentifier:forIconView:), YES, "v@@@")
+            && OKHas(@"SBIconView", @selector(applicationBundleIdentifierForShortcuts), NO, "@")
+            && OKHas(@"SBSApplicationShortcutItem", @selector(setBundleIdentifierToLaunch:), NO, "v@"))
+            %init(SBContainers);
+        if (OKHas(@"SBApplication", @selector(badgeValue), NO, "@")
+            && OKHas(@"SBApplication", @selector(badgeNumberOrStringForIcon:), NO, "@@"))
+            %init(SBBadge);
+    } else if ([proc isEqualToString:@"Preferences"]) {
+        dlopen("/System/Library/PrivateFrameworks/SoftwareUpdateServices.framework/SoftwareUpdateServices", RTLD_LAZY);
+        dlopen("/System/Library/PrivateFrameworks/CoreFollowUp.framework/CoreFollowUp", RTLD_LAZY);
+        if (OKHas(@"PreferencesAppController", @selector(updateSoftwareUpdateBadgeOnSpecifier:), NO, "v@")) %init(PrefsBadge);
+        if (OKHas(@"PSUIPrefsListController", @selector(specifiers), NO, "@")) %init(PrefsRootList);
+        if (OKHas(@"SUSFollowUpController", @selector(isBadgeOnlyFollowUpCurrentlyBeingPresented), NO, "B")) %init(PrefsSUBadge);
+        if (OKHas(@"FLFollowUpController", @selector(pendingFollowUpItems:), NO, "@^")
+            && OKHas(@"FLFollowUpController", @selector(pendingFollowUpItemsWithCompletion:), NO, "v@"))
+            %init(PrefsFollowUps);
+    } else if ([proc isEqualToString:@"appstored"]) {
+        %init(appstored);
+    } else if ([proc isEqualToString:@"installd"]) {
+        if (OKHas(@"MIBundle", @selector(isApplicableToOSVersion:error:), NO, "B@^")
+            && OKHas(@"MIBundle", @selector(isApplicableToCurrentOSVersionWithError:), NO, "B^")
+            && OKHas(@"MIBundle", @selector(isMinimumOSVersion:applicableToOSVersion:error:), NO, "B@@^"))
+            %init(installd);
+        if (OKHas(@"MIBundle", @selector(_isMinimumOSVersion:applicableToOSVersion:requiredOS:error:), NO, "B@@Q^"))
+            %init(installd18);
+    }
+    os_log(gLog, "OKSystem loaded in %{public}@ (iOS %{public}@)", proc, [UIDevice currentDevice].systemVersion);
 }

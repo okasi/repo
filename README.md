@@ -11,7 +11,18 @@ One rootless jailbreak package, one Settings pane:
 | Newer-iOS apps | Download any App Store version, report a newer iOS on those purchases, let apps that need a newer iOS install | [MuffinStore](https://github.com/mineek/MuffinStore) (vendored), idea from [appstoretroller](https://github.com/mineek/appstoretroller) |
 | Containers | Several separate copies of an app's data, switched from its icon menu | inspired by Crane (independent implementation) |
 
-Developed and tested on an iPhone 8, iOS 16.7.15, Dopamine 2 (rootless). Should work on other rootless iOS 15–16 jailbreaks; not tested there.
+### Compatibility
+
+| | Status |
+| --- | --- |
+| iOS 16 (Dopamine 2, rootless) | Tested end to end on an iPhone 8, iOS 16.7.15 |
+| iOS 18 (palera1n rootless, A9–A11 iPads) | Every hooked class, selector and type encoding checked against iPadOS 18.7.12 (22H390); not run on a device |
+| iOS 15 / 17 rootless | Expected to work, not tested |
+
+Each hook is installed only when its method exists with the expected types, so on an iOS version that changed something, that one feature stays off (and logs `skip …`) instead of crashing the process. iOS 18 notes:
+
+- Settings is SwiftUI on iOS 18. The update badge is removed through SoftwareUpdateServices / CoreFollowUp, which iOS 15–18 share, rather than the old Settings controllers.
+- containermanagerd builds container identities differently on iOS 18; OkasiKit uses whichever API is present.
 
 ## Install
 
@@ -64,7 +75,7 @@ Long-press an App Store app → **Containers**:
 - Switching closes the app; it opens with the other container's data.
 - **Rename…** / **Delete…** (deleting erases that container's data).
 
-How it works: each extra container is a real MobileContainerManager data container (`com.okasi.okasikit.container.<id>`). A hook in `containermanagerd` answers every lookup of the app's data container with the active one, and updates the kernel sandbox's container mapping, so the app, RunningBoard, the sandbox and cfprefsd all agree on the path. installd still sees the original container, so updates and uninstalls behave normally. Keychain items and app group containers are shared between containers.
+How it works: each extra container is a real MobileContainerManager data container (`com.okasi.okasikit.container.<id>`). A hook in `containermanagerd` answers every lookup of the app's data container with the active one, and updates the kernel sandbox's container mapping, so the app (its `HOME` is resolved through that lookup at startup), the sandbox and cfprefsd all agree on the path. (`launchctl procinfo` still shows the original path in the job's environment; the running app uses the active one.) installd still sees the original container, so updates and uninstalls behave normally. Keychain items and app group containers are shared between containers.
 
 When an app is uninstalled, okctl deletes its extra containers the next time it processes containers (at the next switch or jailbreak). Uninstalling OkasiKit leaves extra containers on disk and every app goes back to its Default container.
 
@@ -74,6 +85,7 @@ A root helper daemon (`com.okasi.okasikit.okctl`) applies settings. It also work
 
 ```
 okctl status
+okctl set <key> <value>        # same as flipping a switch in the pane, e.g. okctl set perfEnabled true
 okctl containers list
 okctl containers new com.example.app "Work"
 okctl containers switch com.example.app <id>|default
@@ -81,6 +93,10 @@ okctl containers delete com.example.app <id>
 ```
 
 (`/var/jb/usr/libexec/okctl`, run as root. Close the app before switching from the command line.)
+
+Keys: `hotspotKeepAwake`, `hotspotVPN`, `hotspotProxy`, `hideOTABadge`, `blockOTA`, `perfEnabled`, `perf.<launchd label>`, `storeSpoofMode` (0 off, 1 MuffinStore, 2 all), `storeSpoofVersion`, `allowNewerApps`, `spoofVersionInApps`, `containersEnabled`.
+
+Settings are stored in `/var/jb/var/mobile/Library/OkasiKit/settings.plist`, written synchronously by the pane and `okctl set`, which every component reads. cfprefsd's own copy is only used to migrate older installs: it is flushed late, and Dopamine keeps it in a different place for different processes.
 
 ## Building
 
@@ -100,7 +116,7 @@ This builds the vendored AntiDarkSword with its own build system, builds OkasiKi
 Shared/                 settings + container state helpers used by every component
 Tweaks/OKSystem/        SpringBoard (Containers menu, badge), Settings (badge), appstored (version spoof), installd (min-OS bypass)
 Tweaks/OKContainers/    containermanagerd hook (container redirect)
-Tweaks/OKVersionSpoof/  in-app version reporting (opt-in)
+Tweaks/OKApp/           in-app: container HOME, version reporting (opt-in)
 Tools/okctl/            root daemon: hotspot daemons, system services, containers
 Tools/hotspot/          builds pftun and misctl from the vendored sources
 Prefs/                  Settings pane

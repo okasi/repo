@@ -1,11 +1,21 @@
 // OkasiKit shared settings access. Used by every component (tweaks run in
-// processes owned by mobile and by root, sandboxed and not), so values are
-// read from the plist file first and from cfprefsd (user "mobile") second.
+// processes owned by mobile and by root, sandboxed and not).
+//
+// The Settings pane and `okctl set` write each change twice: through cfprefsd
+// (so the pane shows it) and synchronously into OK_SETTINGS_PATH, which is
+// what everything reads. cfprefsd flushes its plist late, and on Dopamine it
+// stores it under /var/jb for some clients and /var/mobile for others, so the
+// cfprefsd plist is only a fallback for installs that predate the mirror.
 #pragma once
 #import <Foundation/Foundation.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #define OK_DOMAIN               @"com.okasi.okasikit"
 #define OK_PREFS_PATH           @"/var/mobile/Library/Preferences/com.okasi.okasikit.plist"
+// Dopamine's rootlesshooks make cfprefsd keep non-Apple domains under /var/jb,
+// but not every process sees that redirect, so read whichever file is newer.
+#define OK_PREFS_PATH_JB        @"/var/jb/var/mobile/Library/Preferences/com.okasi.okasikit.plist"
 #define OK_NOTIFY_APPLY         "com.okasi.okasikit/apply"
 #define OK_NOTIFY_CONT_REQUEST  "com.okasi.okasikit/containers-request"
 #define OK_NOTIFY_CONT_CHANGED  "com.okasi.okasikit/containers-changed"
@@ -13,6 +23,7 @@
 #define OK_CONTAINERS_DIR       @"/var/jb/var/mobile/Library/OkasiKit"
 #define OK_CONTAINERS_PATH      @"/var/jb/var/mobile/Library/OkasiKit/containers.plist"
 #define OK_ALT_PREFIX           @"com.okasi.okasikit.container."
+#define OK_SETTINGS_PATH        @"/var/jb/var/mobile/Library/OkasiKit/settings.plist"
 
 // Defaults for every key. Anything not listed defaults to NO / nil.
 static inline NSDictionary *OKDefaults(void) {
@@ -31,9 +42,16 @@ static inline NSDictionary *OKDefaults(void) {
     };
 }
 
-static inline NSDictionary *OKReadPrefs(void) {
-    NSMutableDictionary *d = [OKDefaults() mutableCopy];
-    NSDictionary *file = [NSDictionary dictionaryWithContentsOfFile:OK_PREFS_PATH];
+// What cfprefsd has, for migrating to the mirror.
+static inline NSDictionary *OKReadLegacyPrefs(void) {
+    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+    NSDictionary *file = nil;
+    NSDate *newest = nil;
+    for (NSString *path in @[OK_PREFS_PATH_JB, OK_PREFS_PATH]) {
+        NSDate *m = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:NULL].fileModificationDate;
+        NSDictionary *pl = m ? [NSDictionary dictionaryWithContentsOfFile:path] : nil;
+        if (pl && (!newest || [m compare:newest] == NSOrderedDescending)) { file = pl; newest = m; }
+    }
     if (file) {
         [d addEntriesFromDictionary:file];
     } else {
@@ -45,6 +63,25 @@ static inline NSDictionary *OKReadPrefs(void) {
         }
     }
     return d;
+}
+
+static inline NSDictionary *OKReadPrefs(void) {
+    NSMutableDictionary *d = [OKDefaults() mutableCopy];
+    NSDictionary *mirror = [NSDictionary dictionaryWithContentsOfFile:OK_SETTINGS_PATH];
+    [d addEntriesFromDictionary:mirror ?: OKReadLegacyPrefs()];
+    return d;
+}
+
+// Record one change in the mirror (atomically, before anyone is notified).
+static inline BOOL OKWriteSetting(NSString *key, id value) {
+    NSMutableDictionary *m = [([NSDictionary dictionaryWithContentsOfFile:OK_SETTINGS_PATH] ?: OKReadLegacyPrefs()) mutableCopy];
+    if (value) m[key] = value; else [m removeObjectForKey:key];
+    [[NSFileManager defaultManager] createDirectoryAtPath:OK_CONTAINERS_DIR withIntermediateDirectories:YES attributes:nil error:nil];
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:m format:NSPropertyListXMLFormat_v1_0 options:0 error:nil];
+    if (!data || ![data writeToFile:OK_SETTINGS_PATH atomically:YES]) return NO;
+    if (getuid() == 0) chown(OK_SETTINGS_PATH.fileSystemRepresentation, 501, 501);
+    chmod(OK_SETTINGS_PATH.fileSystemRepresentation, 0644);
+    return YES;
 }
 
 static inline BOOL OKBool(NSDictionary *p, NSString *k) { id v = p[k]; return [v respondsToSelector:@selector(boolValue)] ? [v boolValue] : NO; }

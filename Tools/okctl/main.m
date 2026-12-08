@@ -4,7 +4,7 @@
 //   - performance and OTA system services (non-persistent launchctl unload)
 //   - per-app data containers (creates/destroys the backing MCM containers)
 //
-// usage: okctl daemon | apply | containers | teardown | status
+// usage: okctl daemon | apply | containers | teardown | status | set <key> <value>
 
 #import <Foundation/Foundation.h>
 #import <os/log.h>
@@ -88,7 +88,7 @@ static NSDictionary *OKDaemonPlist(NSString *label, NSArray *args, NSString *log
 static void OKEnsureDaemon(NSString *label, NSDictionary *plist) {
     NSString *path = [LD_DIR stringByAppendingFormat:@"/%@.plist", label];
     NSDictionary *current = [NSDictionary dictionaryWithContentsOfFile:path];
-    if (plist && [current isEqual:plist]) return;
+    if (plist ? [current isEqual:plist] : !current) return;
     if (current) { OKLaunchctl(@"unload", path); [[NSFileManager defaultManager] removeItemAtPath:path error:nil]; }
     if (!plist) { OKLog(@"daemon %@ stopped", label); return; }
     [plist writeToFile:path atomically:YES];
@@ -181,11 +181,15 @@ static void OKProcessContainers(BOOL flushPrefs) {
                 if ([app[@"active"] isEqual:cid]) app[@"active"] = @"";
                 continue;
             }
-            if (![c[@"created"] boolValue]) {
+            if (![c[@"created"] boolValue] || ![c[@"path"] length]) {
+                // runningboardd sets HOME from "path", so it's kept for every created container.
                 NSError *err = nil;
                 MCMAppDataContainer *mc = [NSClassFromString(@"MCMAppDataContainer") containerWithIdentifier:OKAltIdentifier(cid) createIfNecessary:YES existed:NULL error:&err];
-                if (mc) { c[@"created"] = @YES; OKLog(@"container %@ (%@) for %@ created at %@", cid, c[@"name"], bid, mc.url.path); }
-                else OKLog(@"container %@ for %@ could not be created: %@", cid, bid, err);
+                if (mc.url.path.length) {
+                    if (![c[@"created"] boolValue]) OKLog(@"container %@ (%@) for %@ created at %@", cid, c[@"name"], bid, mc.url.path);
+                    c[@"created"] = @YES;
+                    c[@"path"] = mc.url.path;
+                } else OKLog(@"container %@ for %@ could not be created: %@", cid, bid, err);
             }
         }
         if (!containers.count && ![app[@"active"] length]) [apps removeObjectForKey:bid];
@@ -245,6 +249,24 @@ static int OKContainersCLI(int argc, char *argv[]) {
     return 0;
 }
 
+// okctl set <key> <value>: same path as the Settings pane (cfprefsd as mobile, then apply).
+static int OKSetCLI(int argc, char *argv[]) {
+    if (argc < 4) { fprintf(stderr, "usage: okctl set <key> <true|false|number|string>\n"); return 1; }
+    NSString *key = @(argv[2]), *raw = @(argv[3]);
+    id val;
+    if ([raw isEqual:@"true"] || [raw isEqual:@"yes"]) val = @YES;
+    else if ([raw isEqual:@"false"] || [raw isEqual:@"no"]) val = @NO;
+    else if ([raw rangeOfString:@"^-?[0-9]+$" options:NSRegularExpressionSearch].location != NSNotFound) val = @(raw.integerValue);
+    else val = raw;
+    if (!OKDefaults()[key]) fprintf(stderr, "warning: %s is not a known setting\n", argv[2]);
+    CFPreferencesSetValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)val, (__bridge CFStringRef)OK_DOMAIN, CFSTR("mobile"), kCFPreferencesAnyHost);
+    CFPreferencesSynchronize((__bridge CFStringRef)OK_DOMAIN, CFSTR("mobile"), kCFPreferencesAnyHost);
+    if (!OKWriteSetting(key, val)) { fprintf(stderr, "could not write %s\n", OK_SETTINGS_PATH.UTF8String); return 1; }
+    notify_post(OK_NOTIFY_APPLY);
+    printf("%s = %s\n", argv[2], [val description].UTF8String);
+    return 0;
+}
+
 int main(int argc, char *argv[]) {
     @autoreleasepool {
         gLog = os_log_create("com.okasi.okasikit", "okctl");
@@ -253,24 +275,28 @@ int main(int argc, char *argv[]) {
         if ([cmd isEqual:@"apply"]) { OKApply(NO); return 0; }
         if ([cmd isEqual:@"teardown"]) { OKApply(YES); return 0; }
         if ([cmd isEqual:@"containers"]) return OKContainersCLI(argc, argv);
+        if ([cmd isEqual:@"set"]) return OKSetCLI(argc, argv);
         if ([cmd isEqual:@"status"]) {
             printf("prefs: %s\ncontainers: %s\nunloaded: %s\n", OKReadPrefs().description.UTF8String,
                    OKContainersLoad().description.UTF8String, [NSDictionary dictionaryWithContentsOfFile:UNLOADED_PATH].description.UTF8String);
             return 0;
         }
-        if (![cmd isEqual:@"daemon"]) { fprintf(stderr, "usage: okctl daemon | apply | teardown | status | containers [list|new|switch|delete]\n"); return 1; }
+        if (![cmd isEqual:@"daemon"]) { fprintf(stderr, "usage: okctl daemon | apply | teardown | status | set <key> <value> | containers [list|new|switch|delete]\n"); return 1; }
 
         OKLog(@"okctl daemon starting");
-        OKApply(NO);
-        OKProcessContainers(NO);
+        // Settings from before the mirror existed.
+        if (![[NSFileManager defaultManager] fileExistsAtPath:OK_SETTINGS_PATH]) {
+            NSDictionary *legacy = OKReadLegacyPrefs();
+            for (NSString *k in legacy) OKWriteSetting(k, legacy[k]);
+            if (!legacy.count) OKWriteSetting(@"version", @1);
+        }
         dispatch_queue_t q = dispatch_queue_create("com.okasi.okctl", DISPATCH_QUEUE_SERIAL);
         int token;
-        notify_register_dispatch(OK_NOTIFY_APPLY, &token, q, ^(int t) {
-            // Settings writes go through cfprefsd; give it a moment to reach the plist.
-            [NSThread sleepForTimeInterval:0.7];
-            @autoreleasepool { OKApply(NO); }
-        });
+        // Registered first so a change made while the initial apply runs isn't lost;
+        // the handlers queue behind it on q.
+        notify_register_dispatch(OK_NOTIFY_APPLY, &token, q, ^(int t) { @autoreleasepool { OKApply(NO); } });
         notify_register_dispatch(OK_NOTIFY_CONT_REQUEST, &token, q, ^(int t) { @autoreleasepool { OKProcessContainers(YES); } });
+        dispatch_sync(q, ^{ @autoreleasepool { OKApply(NO); OKProcessContainers(NO); } });
         dispatch_main();
     }
 }

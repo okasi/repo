@@ -5,7 +5,7 @@
 //   apps = {
 //     "com.example.app" = {
 //       active = "<container id>" | "";          // "" = the app's original container
-//       containers = ( { id = "<uuid>"; name = "Work"; created = 1; deleted = 0; }, ... );
+//       containers = ( { id = "<uuid>"; name = "Work"; created = 1; deleted = 0; path = "/private/var/mobile/Containers/Data/Application/<uuid>"; }, ... );
 //     };
 //   };
 // }
@@ -55,6 +55,19 @@ static inline NSDictionary<NSString *, NSString *> *OKContainersActiveMap(NSDict
         if (!active.length) continue;
         for (NSDictionary *c in apps[bid][@"containers"])
             if ([c[@"id"] isEqual:active] && [c[@"created"] boolValue] && ![c[@"deleted"] boolValue]) map[bid] = OKAltIdentifier(active);
+    }
+    return map;
+}
+
+// bundle id -> data container path of the active alternate container.
+static inline NSDictionary<NSString *, NSString *> *OKContainersActivePaths(NSDictionary *state) {
+    NSMutableDictionary *map = [NSMutableDictionary dictionary];
+    NSDictionary *apps = state[@"apps"];
+    for (NSString *bid in apps) {
+        NSString *active = apps[bid][@"active"];
+        if (!active.length) continue;
+        for (NSDictionary *c in apps[bid][@"containers"])
+            if ([c[@"id"] isEqual:active] && [c[@"created"] boolValue] && ![c[@"deleted"] boolValue] && [c[@"path"] length]) map[bid] = c[@"path"];
     }
     return map;
 }
