@@ -1,0 +1,11 @@
+.theos/
+packages/
+.build/
+.deps/
+vendor/AntiDarkSword/.build/
+vendor/AntiDarkSword/output/
+vendor/AntiDarkSword/.theos/
+vendor/AntiDarkSword/packages/
+.DS_Store
+__pycache__/
+.stamp

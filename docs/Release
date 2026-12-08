@@ -1,0 +1,18 @@
+Origin: OkasiKit
+Label: OkasiKit
+Suite: stable
+Version: 1.0
+Codename: ios
+Architectures: iphoneos-arm64
+Components: main
+Description: okasi's jailbreak tweaks
+MD5Sum:
+ f93b70e9350f03a4fb2c79e8bbbbbf78 1109 Packages
+ 44f899fc1c18ac15c73d3f5fb6cf8de3 716 Packages.bz2
+ 2aaa39b4f3df34b68ebfb93b14810e5f 657 Packages.gz
+ 588c031d47e86aeb86f3167ed29fc867 744 Packages.xz
+SHA256:
+ 2242f7593553e8b398a8160342b3f37340445b8bff0355caae611f09cafe2036 1109 Packages
+ 4e7d846e7a00df96f5ea5d447fbe6e4befc66dfd25f86d622c51e74395260084 716 Packages.bz2
+ f4bbf5e851c65b8afc8ff7d9862f169159b48648f7c3061c9d41d1ddb3e740f2 657 Packages.gz
+ 5a943d12941735b7b130b6425db29a43ab0488f93ea731568f628d7d0c84f327 744 Packages.xz

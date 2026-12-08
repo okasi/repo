@@ -1,0 +1,26 @@
+# OkasiKit - see README.md. Build with scripts/build.sh (it also builds the
+# vendored AntiDarkSword and merges it into this package).
+TARGET := iphone:clang:16.5:15.0
+ARCHS = arm64 arm64e
+THEOS_PACKAGE_SCHEME = rootless
+INSTALL_TARGET_PROCESSES = SpringBoard
+export TARGET ARCHS THEOS_PACKAGE_SCHEME
+
+include $(THEOS)/makefiles/common.mk
+
+SUBPROJECTS = Tweaks/OKSystem Tweaks/OKContainers Tweaks/OKVersionSpoof Prefs Tools/okctl Tools/hotspot vendor/MuffinStore
+include $(THEOS_MAKE_PATH)/aggregate.mk
+
+HS := vendor/hotspot-vpn-keepalive/phone
+ADS_STAGE := .build/ads-stage
+# In the rootless scheme THEOS_STAGING_DIR already ends in /var/jb.
+JB := $(THEOS_STAGING_DIR)
+
+before-all::
+	$(ECHO_NOTHING)bash scripts/fetch-deps.sh$(ECHO_END)
+
+internal-stage::
+	$(ECHO_NOTHING)mkdir -p $(JB)/usr/local/bin$(ECHO_END)
+	$(ECHO_NOTHING)for f in hotspot keepawake socksd hshold; do install -m 755 $(HS)/$$f.py $(JB)/usr/local/bin/$$f.py; done$(ECHO_END)
+	$(ECHO_NOTHING)install -m 755 $(HS)/pftun/pftun-vpnid $(JB)/usr/local/bin/pftun-vpnid$(ECHO_END)
+	$(ECHO_NOTHING)if [ -d $(ADS_STAGE) ]; then rsync -a $(ADS_STAGE)/var/jb/ $(JB)/; else echo "AntiDarkSword stage missing: run scripts/build.sh" >&2; exit 1; fi$(ECHO_END)

@@ -1,0 +1,256 @@
+// OKContainers: per-app data containers, redirected live inside containermanagerd.
+//
+// When an app has an alternate container active, every lookup of that app's
+// data container (class 2) is answered with the alternate container's cache
+// entry instead, so the app, RunningBoard (HOME at launch), the kernel sandbox
+// upcall and cfprefsd all agree on the same path. installd and okctl keep
+// seeing the real container so installs, updates and uninstalls are unchanged.
+
+#import <Foundation/Foundation.h>
+#import <objc/runtime.h>
+#import <os/log.h>
+#include <notify.h>
+#include <pthread.h>
+#import "../../Shared/OKContainersState.h"
+
+#define MCM_CLASS_APP_DATA 2
+
+@interface MCMUserIdentity : NSObject @end
+@interface MCMContainerIdentityMinimal : NSObject
+@property (readonly) NSString *identifier;
+@property (readonly) unsigned long long containerClass;
+@property (readonly) MCMUserIdentity *userIdentity;
+@property (readonly) unsigned int platform;
+@end
+@interface MCMContainerIdentity : MCMContainerIdentityMinimal
+@property (readonly) BOOL transient;
++ (instancetype)containerIdentityWithUserIdentity:(MCMUserIdentity *)user identifier:(NSString *)identifier containerClass:(unsigned long long)cls platform:(unsigned int)platform transient:(BOOL)transient error:(id *)error;
+@end
+@interface MCMContainerPath : NSObject
+@property (readonly) NSURL *containerRootURL;
+@property (readonly) NSURL *containerDataURL;
+@end
+@interface MCMContainerCacheEntry : NSObject
+@property (readonly) MCMContainerPath *containerPath;
+@end
+@interface MCMClientCodeSignInfo : NSObject
+@property (readonly) NSString *identifier;
+@end
+@interface MCMClientIdentity : NSObject
+@property (readonly) MCMClientCodeSignInfo *codeSignInfo;
+@end
+@interface MCMContext : NSObject
+@property (readonly) MCMClientIdentity *clientIdentity;
+@end
+@interface MCMCommand : NSObject
+@property (readonly) MCMContext *context;
+@end
+@interface MCMContainerCache : NSObject
+- (id)entryForContainerIdentity:(id)identity error:(id *)error;
+- (BOOL)_concurrent_setSandboxContainerMappingForUserIdentity:(id)user identifier:(NSString *)identifier containerClass:(unsigned long long)cls url:(NSURL *)url;
+@end
+
+static os_log_t gLog;
+static NSDictionary<NSString *, NSString *> *gMap;      // bundle id -> alternate identifier
+static pthread_rwlock_t gMapLock = PTHREAD_RWLOCK_INITIALIZER;
+static BOOL gEnabled = YES;
+static __weak MCMContainerCache *gCache;
+static MCMUserIdentity *gUser;
+static unsigned int gPlatform = 2;
+static __thread const char *tClient;                     // code-signing identifier of the current client
+
+static NSSet<NSString *> *OKExcludedClients(void) {
+    static NSSet *s;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ s = [NSSet setWithObjects:@"com.apple.mobile.installd", @"com.okasi.okctl", nil]; });
+    return s;
+}
+
+static NSString *OKAltFor(NSString *identifier, unsigned long long cls, BOOL honourClient) {
+    if (!gEnabled || cls != MCM_CLASS_APP_DATA || !identifier.length || [identifier hasPrefix:OK_ALT_PREFIX]) return nil;
+    if (honourClient && tClient && [OKExcludedClients() containsObject:@(tClient)]) return nil;
+    pthread_rwlock_rdlock(&gMapLock);
+    NSString *alt = gMap[identifier];
+    pthread_rwlock_unlock(&gMapLock);
+    return alt;
+}
+
+static NSMutableDictionary<NSString *, NSURL *> *gAltURLs;   // alternate identifier -> container URL
+static pthread_mutex_t gURLLock = PTHREAD_MUTEX_INITIALIZER;
+
+static NSURL *OKAltURL(NSString *alt) {
+    pthread_mutex_lock(&gURLLock);
+    NSURL *u = gAltURLs[alt];
+    pthread_mutex_unlock(&gURLLock);
+    return u;
+}
+
+// Point the kernel sandbox's container mapping for `bid` at whatever container
+// is active now. Never called on a class cache's queue (the cache lookups
+// below dispatch_sync onto it), so always hop to a global queue first.
+static void OKRemap(NSString *bid) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        MCMContainerCache *cache = gCache;
+        MCMUserIdentity *user = gUser;
+        if (!cache || !user) return;
+        MCMContainerIdentity *ident = [%c(MCMContainerIdentity) containerIdentityWithUserIdentity:user identifier:bid containerClass:MCM_CLASS_APP_DATA platform:gPlatform transient:NO error:NULL];
+        MCMContainerCacheEntry *entry = ident ? [cache entryForContainerIdentity:ident error:NULL] : nil;   // redirected if an alternate is active
+        NSURL *url = entry.containerPath.containerRootURL;
+        if (!url) return;
+        os_log(gLog, "sandbox mapping %{public}@ -> %{public}@", bid, url.path);
+        [cache _concurrent_setSandboxContainerMappingForUserIdentity:user identifier:bid containerClass:MCM_CLASS_APP_DATA url:url];
+    });
+}
+
+static void OKReload(void) {
+    NSDictionary *prefs = OKReadPrefs();
+    NSDictionary *map = OKContainersActiveMap(OKContainersLoad());
+    pthread_rwlock_wrlock(&gMapLock);
+    NSDictionary *old = gMap ?: @{};
+    gMap = map;
+    BOOL wasEnabled = gEnabled;
+    gEnabled = OKBool(prefs, @"containersEnabled");
+    pthread_rwlock_unlock(&gMapLock);
+    NSMutableArray *pairs = [NSMutableArray array];
+    for (NSString *k in map) [pairs addObject:[NSString stringWithFormat:@"%@=%@", k, map[k]]];
+    os_log(gLog, "reload: enabled=%d active=[%{public}@]", gEnabled, [pairs componentsJoinedByString:@", "]);
+
+    NSMutableSet *changed = [NSMutableSet setWithArray:old.allKeys];
+    [changed addObjectsFromArray:map.allKeys];
+    for (NSString *bid in changed)
+        if (wasEnabled != gEnabled || ![old[bid] isEqual:map[bid]]) OKRemap(bid);
+}
+
+@interface MCMContainerClassCache : NSObject
+@property (readonly) unsigned long long containerClass;
+@end
+
+// An alternate container's entry must never be stored under the original
+// identifier (MCM writes entries back after updating them). Also remembers
+// where each alternate container lives for the sandbox mapping hook.
+static NSString *OKFixKey(MCMContainerCacheEntry *entry, NSString *identifier) {
+    NSString *eid = [entry respondsToSelector:@selector(identifier)] ? [(id)entry identifier] : nil;
+    if ([eid hasPrefix:OK_ALT_PREFIX]) {
+        NSURL *url = entry.containerPath.containerRootURL;
+        if (url) {
+            pthread_mutex_lock(&gURLLock);
+            BOOL isNew = ![gAltURLs[eid] isEqual:url];
+            gAltURLs[eid] = url;
+            pthread_mutex_unlock(&gURLLock);
+            if (isNew) {
+                pthread_rwlock_rdlock(&gMapLock);
+                NSArray *users = [gMap allKeysForObject:eid];
+                pthread_rwlock_unlock(&gMapLock);
+                for (NSString *bid in users) OKRemap(bid);
+            }
+        }
+        if (![identifier isEqualToString:eid]) return eid;
+    }
+    return identifier;
+}
+
+%hook MCMContainerClassCache
+
+- (id)cacheEntryForIdentifier:(NSString *)identifier {
+    NSString *alt = OKAltFor(identifier, self.containerClass, YES);
+    if (alt) {
+        id entry = %orig(alt);
+        if (entry) { os_log_debug(gLog, "redirect %{public}@ -> %{public}@ (client %{public}s)", identifier, alt, tClient ?: "?"); return entry; }
+        os_log_error(gLog, "alternate container %{public}@ for %{public}@ missing; using the original", alt, identifier);
+    }
+    return %orig;
+}
+
+- (id)setCacheEntry:(id)entry forIdentifier:(NSString *)identifier { return %orig(entry, OKFixKey(entry, identifier)); }
+- (id)setCacheEntry:(id)entry forIdentifier:(NSString *)identifier writeThrough:(BOOL)writeThrough { return %orig(entry, OKFixKey(entry, identifier), writeThrough); }
+- (id)_setEntry:(id)entry forIdentifier:(NSString *)identifier writeThrough:(BOOL)writeThrough { return %orig(entry, OKFixKey(entry, identifier), writeThrough); }
+
+%end
+
+%hook MCMContainerCache
+
+- (id)entryForContainerIdentity:(MCMContainerIdentity *)identity error:(id *)error {
+    gCache = self;
+    if (!gUser && [identity respondsToSelector:@selector(containerClass)] && identity.containerClass == MCM_CLASS_APP_DATA && identity.userIdentity) {
+        gUser = identity.userIdentity;
+        gPlatform = identity.platform;
+    }
+    return %orig;
+}
+
+// Runs inside the class cache's write-through handler, i.e. on its queue:
+// no cache lookups here, only the URLs recorded by OKFixKey.
+- (BOOL)_concurrent_setSandboxContainerMappingForUserIdentity:(MCMUserIdentity *)user identifier:(NSString *)identifier containerClass:(unsigned long long)cls url:(NSURL *)url {
+    gCache = self;
+    if (cls == MCM_CLASS_APP_DATA && user && !gUser) gUser = user;
+    NSString *alt = OKAltFor(identifier, cls, NO);
+    NSURL *altURL = alt ? OKAltURL(alt) : nil;
+    return %orig(user, identifier, cls, altURL ?: url);
+}
+
+%end
+
+// Track which client each command runs for. Every MCMCommand subclass defines
+// its own -execute, so each one is hooked at runtime.
+static NSMutableDictionary<NSString *, NSValue *> *gExecOrig;
+static __thread void *tExecSelf;    // object and class whose original -execute is running,
+static __thread Class tExecClass;   // so a [super execute] continues up the chain
+static void OKExecute(MCMCommand *self, SEL _cmd) {
+    Class start = object_getClass(self);
+    if (tExecSelf == (__bridge void *)self && tExecClass) start = class_getSuperclass(tExecClass);
+    IMP orig = NULL;
+    Class found = nil;
+    for (Class c = start; c; c = class_getSuperclass(c)) {
+        orig = [gExecOrig[NSStringFromClass(c)] pointerValue];
+        if (orig) { found = c; break; }
+    }
+    if (!orig) return;
+    const char *prevClient = tClient;
+    void *prevSelf = tExecSelf;
+    Class prevClass = tExecClass;
+    NSString *ident = nil;
+    @try { ident = self.context.clientIdentity.codeSignInfo.identifier; } @catch (id e) {}
+    if (ident) tClient = ident.UTF8String;
+    tExecSelf = (__bridge void *)self;
+    tExecClass = found;
+    ((void (*)(id, SEL))orig)(self, _cmd);
+    tExecSelf = prevSelf;
+    tExecClass = prevClass;
+    tClient = prevClient;
+}
+
+static void OKHookCommands(void) {
+    gExecOrig = [NSMutableDictionary dictionary];
+    Class base = objc_getClass("MCMCommand");
+    if (!base) return;
+    unsigned int n = 0;
+    Class *classes = objc_copyClassList(&n);
+    for (unsigned int i = 0; i < n; i++) {
+        Class c = classes[i];
+        BOOL isCommand = NO;
+        for (Class s = c; s; s = class_getSuperclass(s)) if (s == base) { isCommand = YES; break; }
+        if (!isCommand) continue;
+        unsigned int mc = 0;
+        Method *ms = class_copyMethodList(c, &mc);
+        for (unsigned int j = 0; j < mc; j++) {
+            if (method_getName(ms[j]) != @selector(execute)) continue;
+            IMP orig = NULL;
+            MSHookMessageEx(c, @selector(execute), (IMP)OKExecute, &orig);
+            if (orig) gExecOrig[NSStringFromClass(c)] = [NSValue valueWithPointer:(const void *)orig];
+        }
+        free(ms);
+    }
+    free(classes);
+}
+
+%ctor {
+    gLog = os_log_create("com.okasi.okasikit", "containers");
+    gAltURLs = [NSMutableDictionary dictionary];
+    OKReload();
+    OKHookCommands();
+    %init;
+    int token;
+    notify_register_dispatch(OK_NOTIFY_CONT_CHANGED, &token, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(int t) { OKReload(); });
+    notify_register_dispatch(OK_NOTIFY_APPLY, &token, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(int t) { OKReload(); });
+    os_log(gLog, "OKContainers loaded in containermanagerd");
+}

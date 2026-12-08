@@ -1,0 +1,27 @@
+#!/bin/sh
+J=/var/jb
+LC=$J/usr/bin/launchctl
+[ -x "$LC" ] || LC=$J/bin/launchctl
+
+# AntiDarkSword's Corellium decoy (same steps as its own postinst)
+P=$J/Library/LaunchDaemons/c.eolnmsuk.corelliumdecoy.plist
+chmod 755 $J/usr/libexec/corelliumd 2>/dev/null
+chown root:wheel $J/usr/libexec/corelliumd "$P" 2>/dev/null
+chmod 644 "$P" 2>/dev/null
+"$LC" unload "$P" 2>/dev/null
+"$LC" load "$P" 2>/dev/null
+
+# okctl applies hotspot / services / containers settings as root
+D=$J/Library/LaunchDaemons/com.okasi.okasikit.okctl.plist
+chown root:wheel "$D"; chmod 644 "$D"
+chmod 755 $J/usr/libexec/okctl
+"$LC" unload "$D" 2>/dev/null
+"$LC" load "$D"
+
+# MuffinStore
+[ -x $J/usr/bin/uicache ] && $J/usr/bin/uicache -p $J/Applications/MuffinStore.app 2>/dev/null
+
+# Restart the hooked daemons so the new code loads (all restart on demand)
+killall appstored installd 2>/dev/null
+for p in $(ps -A -o pid=,comm= | grep '/containermanagerd$' | sed 's/^ *//' | cut -d' ' -f1); do kill -9 "$p"; done
+exit 0
