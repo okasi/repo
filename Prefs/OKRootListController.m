@@ -3,6 +3,7 @@
 #import "OKUI.h"
 #import "OKHeroView.h"
 #import "../Shared/OKContainersState.h"
+#import "../Shared/OKThemes.h"
 #include <notify.h>
 
 #define ADS_BUNDLE @"/var/jb/Library/PreferenceBundles/AntiDarkSwordPrefs.bundle"
@@ -37,6 +38,8 @@ static NSDictionary<NSString *, OKSection *> *OKSections(void) {
                                        blurb:@"Chosen apps stay alive in the background, even with the phone locked."],
             @"animations": [OKSection title:@"Animations" subtitle:@"Speed · TV lock · pop-outs" symbol:@"wand.and.stars" color:0xFF8AD8 color2:0xC23BD4 plist:@"Animations"
                                       blurb:@"Snappier SpringBoard, an old-TV lock, and iOS 18 button pop-outs."],
+            @"themes": [OKSection title:@"Themes" subtitle:@"Anemone-style icon themes" symbol:@"paintbrush.fill" color:0xFFB36B color2:0xE0457B plist:@"Themes"
+                                  blurb:@"Anemone and SnowBoard icon themes, applied live — no respring."],
             @"notifications": [OKSection title:@"Notifications" subtitle:@"App-coloured banners" symbol:@"bell.badge.fill" color:0xFF8A65 color2:0xF0413A plist:@"Notifications"
                                          blurb:@"Banners and Lock Screen notifications wear their app's colours."],
             @"controlcenter": [OKSection title:@"Control Center" subtitle:@"Real Wi-Fi & Bluetooth off" symbol:@"switch.2" color:0x7FA8FF color2:0x3D5AFE plist:@"ControlCenter"
@@ -56,7 +59,7 @@ static NSDictionary<NSString *, OKSection *> *OKSections(void) {
 static NSArray<NSArray<NSString *> *> *OKSectionGroups(void) {
     return @[ @[ @"security", @"hotspot", @"update" ],
               @[ @"appstore", @"containers", @"keeprunning" ],
-              @[ @"animations", @"notifications", @"controlcenter" ],
+              @[ @"animations", @"themes", @"notifications", @"controlcenter" ],
               @[ @"battery", @"performance", @"cleanup" ],
               @[ @"extras" ] ];
 }
@@ -151,6 +154,11 @@ static NSString *OKBytes(unsigned long long b) {
         NSUInteger fx = OKBool(p, @"tvLock") + OKBool(p, @"popOutButtons") + OKBool(p, @"animNoFlyIn") + OKBool(p, @"animNoJiggle");
         if (sp > 1.01) return [NSString stringWithFormat:@"%@×", @(sp)];
         return fx ? @"On" : @"Off";
+    }
+    if ([sid isEqual:@"themes"]) {
+        NSArray *t = [p[@"themes"] isKindOfClass:NSArray.class] ? p[@"themes"] : @[];
+        if (!OKBool(p, @"themingEnabled") || !t.count) return @"Off";
+        return t.count == 1 ? t[0] : [NSString stringWithFormat:@"%lu Themes", (unsigned long)t.count];
     }
     if ([sid isEqual:@"notifications"]) return OKBool(p, @"bannerTint") ? @"Tinted" : @"Off";
     if ([sid isEqual:@"controlcenter"]) return OKBool(p, @"ccWifiOff") || OKBool(p, @"ccBluetoothOff") ? @"On" : @"Off";
@@ -313,6 +321,7 @@ static NSString *OKBytes(unsigned long long b) {
     NSString *plist = self.section.plist;
     if ([plist isEqual:@"Containers"]) [specs addObjectsFromArray:[self containerRows]];
     if ([plist isEqual:@"KeepRunning"]) [specs addObjectsFromArray:[self keepRows]];
+    if ([plist isEqual:@"Themes"]) [specs addObjectsFromArray:[self themeRows]];
     if ([plist isEqual:@"Battery"]) [specs addObjectsFromArray:[self batteryRows]];
     if ([plist isEqual:@"CleanUp"]) [specs addObjectsFromArray:[self cleanRows]];
     // Controls that only matter while their master switch is on.
@@ -327,7 +336,7 @@ static NSString *OKBytes(unsigned long long b) {
     if (feat) {
         NSDictionary *need = @{ @"animSpeed": @"speed", @"animNoFlyIn": @"flyIn", @"animNoJiggle": @"jiggle", @"tvLock": @"tvLock",
                                 @"popOutButtons": @"popOut", @"keepAliveEnabled": @"keepAlive", @"bannerTint": @"banners",
-                                @"bannerBorder": @"banners", @"bannerTintStrength": @"banners", @"ccWifiOff": @"ccWifi", @"ccBluetoothOff": @"ccBluetooth" };
+                                @"bannerBorder": @"banners", @"bannerTintStrength": @"banners", @"ccWifiOff": @"ccWifi", @"ccBluetoothOff": @"ccBluetooth", @"themingEnabled": @"themes" };
         NSMutableArray *missing = [NSMutableArray array];
         for (PSSpecifier *s in specs) {
             NSString *f = need[[s propertyForKey:@"key"] ?: @""];
@@ -422,6 +431,58 @@ static NSString *OKBytes(unsigned long long b) {
     notify_post(OK_NOTIFY_APPLY);
 }
 
+// Themes page: every installed theme, enabled ones first in priority order.
+- (NSArray *)themeRows {
+    NSDictionary *p = OKReadPrefs();
+    NSArray *on = [p[@"themes"] isKindOfClass:NSArray.class] ? p[@"themes"] : @[];
+    NSArray *installed = OKInstalledThemes();
+    PSSpecifier *g = [PSSpecifier groupSpecifierWithName:@"Installed Themes"];
+    [g setProperty:installed.count ? @"Turning a theme on puts it first. Turn others off and on again to change the order."
+                                   : @"No themes installed. Get one from Sileo (Recommended → Solid Glass), then come back here." forKey:@"footerText"];
+    NSMutableArray *rows = [NSMutableArray arrayWithObject:g];
+    NSMutableArray *order = [NSMutableArray array];
+    for (NSString *t in on) if ([installed containsObject:t]) [order addObject:t];
+    for (NSString *t in installed) if (![order containsObject:t]) [order addObject:t];
+    BOOL master = OKBool(p, @"themingEnabled");
+    for (NSString *name in order) {
+        PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:name target:self set:@selector(setTheme:specifier:) get:@selector(theme:) detail:nil cell:PSSwitchCell edit:nil];
+        [s setProperty:name forKey:@"okTheme"];
+        [s setProperty:@(master) forKey:@"enabled"];
+        UIImage *icon = [UIImage imageWithContentsOfFile:[OKThemePath(name) stringByAppendingPathComponent:@"icon.png"]];
+        if (!icon) {
+            NSDictionary *icons = OKThemeIcons(name);
+            NSString *any = icons[@"com.apple.Preferences"] ?: icons.allValues.firstObject;
+            if (any) icon = [UIImage imageWithContentsOfFile:any];
+        }
+        if (icon) {
+            UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(29, 29)];
+            UIImage *src = icon;
+            icon = [r imageWithActions:^(UIGraphicsImageRendererContext *c) {
+                [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 29, 29) cornerRadius:6.5] addClip];
+                [src drawInRect:CGRectMake(0, 0, 29, 29)];
+            }];
+            [s setProperty:icon forKey:@"iconImage"];
+        }
+        [rows addObject:s];
+    }
+    return rows;
+}
+
+- (id)theme:(PSSpecifier *)s {
+    NSArray *on = OKReadPrefs()[@"themes"];
+    return @([on isKindOfClass:NSArray.class] && [on containsObject:[s propertyForKey:@"okTheme"]]);
+}
+
+- (void)setTheme:(id)value specifier:(PSSpecifier *)s {
+    NSArray *cur = OKReadPrefs()[@"themes"];
+    NSMutableArray *on = [([cur isKindOfClass:NSArray.class] ? cur : @[]) mutableCopy];
+    NSString *name = [s propertyForKey:@"okTheme"];
+    [on removeObject:name];
+    if ([value boolValue]) [on insertObject:name atIndex:0];
+    OKWriteSetting(@"themes", on);
+    notify_post(OK_NOTIFY_APPLY);
+}
+
 // Battery page: live numbers from okctl.
 - (NSArray *)batteryRows {
     NSDictionary *b = [NSDictionary dictionaryWithContentsOfFile:OK_BATTERY_PATH];
@@ -487,7 +548,7 @@ static NSString *OKBytes(unsigned long long b) {
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
     [super setPreferenceValue:value specifier:specifier];
     NSString *key = [specifier propertyForKey:@"key"];
-    if ([key isEqual:@"perfEnabled"] || [key isEqual:@"chargeLimitEnabled"] || [key isEqual:@"bannerTint"]) [self reloadSpecifiers];
+    if ([key isEqual:@"perfEnabled"] || [key isEqual:@"chargeLimitEnabled"] || [key isEqual:@"bannerTint"] || [key isEqual:@"themingEnabled"]) [self reloadSpecifiers];
     if ([key isEqual:@"chargeLimit"]) {
         // Sliders report every step; keep whole numbers and refresh the "Stop At" row.
         OKWriteSetting(key, @(lround([value doubleValue])));
