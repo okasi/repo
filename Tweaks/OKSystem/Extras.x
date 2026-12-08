@@ -86,6 +86,7 @@ static void XReapplySpeed(void) {
     }
 }
 
+static BOOL xTVBusy;   // the TV lock animation is playing
 %group Speed
 %hook SBFFluidBehaviorSettings
 // The spring's response is its period: shorter is faster.
@@ -99,9 +100,10 @@ static void XReapplySpeed(void) {
 %end
 // Fixed-length fades and transitions SpringBoard creates directly (springs are
 // already covered above, and repeating animations such as spinners are left alone).
+// The TV lock animation keeps its own timing.
 %hook CALayer
 - (void)addAnimation:(CAAnimation *)anim forKey:(NSString *)key {
-    if (xSpeed != 1 && anim && ![anim isKindOfClass:CASpringAnimation.class]
+    if (xSpeed != 1 && !xTVBusy && anim && ![anim isKindOfClass:CASpringAnimation.class]
         && ([anim isKindOfClass:CABasicAnimation.class] || [anim isKindOfClass:CAKeyframeAnimation.class] || [anim isKindOfClass:CATransition.class])
         && anim.duration > 0.05 && anim.duration < 1.5 && anim.repeatCount == 0 && anim.repeatDuration == 0 && !anim.autoreverses) {
         CAAnimation *fast = [anim copy];
@@ -134,7 +136,6 @@ static void XReapplySpeed(void) {
 @end
 
 extern UIImage *_UICreateScreenUIImage(void) NS_RETURNS_RETAINED;
-static BOOL xTVBusy;
 static UIWindow *xTVWindow;
 
 static BOOL XTVShouldPlay(void) {
