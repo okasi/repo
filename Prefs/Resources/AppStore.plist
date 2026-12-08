@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>MuffinStore downloads any version of an App Store app, including builds made for newer iOS.</string>
+			<key>label</key>
+			<string>Download</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>openMuffinStore</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Open MuffinStore</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Purchases tell Apple this phone runs the iOS version below, so Apple offers builds that need it. “All App Store Purchases” also affects updates of your existing apps.</string>
+			<key>label</key>
+			<string>Spoof</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>default</key>
+			<integer>1</integer>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>key</key>
+			<string>storeSpoofMode</string>
+			<key>label</key>
+			<string>Spoof For</string>
+			<key>shortTitles</key>
+			<array>
+				<string>Off</string>
+				<string>MuffinStore</string>
+				<string>All</string>
+			</array>
+			<key>validTitles</key>
+			<array>
+				<string>Off</string>
+				<string>MuffinStore</string>
+				<string>All Purchases</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+				<integer>2</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>default</key>
+			<string>18.7</string>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>storeSpoofVersion</string>
+			<key>keyboard</key>
+			<string>numbers</string>
+			<key>label</key>
+			<string>Report iOS</string>
+			<key>placeholder</key>
+			<string>18.7</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Lets apps that require a newer iOS install. Whether they run depends on which new APIs they use. Reporting the newer version inside those apps helps ones that refuse to start.</string>
+			<key>label</key>
+			<string>Install &amp; Run</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>allowNewerApps</string>
+			<key>label</key>
+			<string>Allow Newer-iOS Apps</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>spoofVersionInApps</string>
+			<key>label</key>
+			<string>Report Newer iOS Inside Those Apps</string>
+		</dict>
+	</array>
+</dict>
+</plist>

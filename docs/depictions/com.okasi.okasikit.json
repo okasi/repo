@@ -8,8 +8,31 @@
    "class": "DepictionStackView",
    "views": [
     {
+     "class": "DepictionScreenshotsView",
+     "itemCornerRadius": 12,
+     "itemSize": "{160, 284.5}",
+     "screenshots": [
+      {
+       "url": "https://okasi.github.io/repo/screenshots/root.jpg",
+       "accessibilityText": "OkasiKit settings"
+      },
+      {
+       "url": "https://okasi.github.io/repo/screenshots/hotspot.jpg",
+       "accessibilityText": "Personal Hotspot"
+      },
+      {
+       "url": "https://okasi.github.io/repo/screenshots/appstore.jpg",
+       "accessibilityText": "App Store"
+      },
+      {
+       "url": "https://okasi.github.io/repo/screenshots/security.jpg",
+       "accessibilityText": "Security"
+      }
+     ]
+    },
+    {
      "class": "DepictionMarkdownView",
-     "markdown": "**OkasiKit** bundles several jailbreak tools in one package with one Settings pane.\n\n**Security:** AntiDarkSword exploit mitigation for WebKit and iMessage (vendored, GPL-3.0).\n\n**Personal Hotspot:** keeps the hotspot and the phone awake, stops locked iPhone/iPad clients from dropping off, and routes hotspot clients through the phone's VPN app (from ios-hotspot-vpn-keepalive).\n\n**Software Update:** hides the update badge on Settings and stops the OTA update daemons.\n\n**Performance:** optionally stops background diagnostics and indexing services. A reboot restores them.\n\n**Newer-iOS apps:** MuffinStore (downloads any App Store version) with an iOS version spoof on its purchases, plus an installd bypass that lets apps that require a newer iOS install. Whether such an app runs depends on which newer APIs it uses.\n\n**Containers:** long-press an App Store app's icon → Containers to keep several separate copies of its data and switch between them.\n\nRequires a rootless jailbreak (Dopamine, palera1n rootless). Tested on iPhone 8, iOS 16.7.15, Dopamine 2; checked against iPadOS 18.7.12 for palera1n. A feature whose iOS internals changed turns itself off instead of crashing.",
+     "markdown": "**OkasiKit** bundles several jailbreak tools in one package, with one Settings pane for all of it: **Settings → OkasiKit**.\n\n**Security:** AntiDarkSword exploit mitigation for WebKit and iMessage (vendored, GPL-3.0).\n\n**Personal Hotspot:** keeps the hotspot and the phone awake, stops locked iPhone/iPad clients from dropping off, and routes hotspot clients through the phone's VPN app (from ios-hotspot-vpn-keepalive).\n\n**Software Update:** hides the update badge on Settings and stops the OTA update daemons.\n\n**Performance:** optionally stops background diagnostics and indexing services. A reboot restores them.\n\n**Newer-iOS apps:** MuffinStore (downloads any App Store version) with an iOS version spoof on its purchases, plus an installd bypass that lets apps that require a newer iOS install. Whether such an app runs depends on which newer APIs it uses.\n\n**Containers:** long-press an App Store app's icon → Containers to keep several separate copies of its data and switch between them.\n\nRequires a rootless jailbreak (Dopamine, palera1n rootless). Tested on iPhone 8, iOS 16.7.15, Dopamine 2; checked against iPadOS 18.7.12 for palera1n. A feature whose iOS internals changed turns itself off instead of crashing.",
      "useSpacing": true
     },
     {
@@ -18,7 +41,7 @@
     {
      "class": "DepictionTableTextView",
      "title": "Version",
-     "text": "1.1.0"
+     "text": "1.2.0"
     },
     {
      "class": "DepictionTableTextView",
@@ -41,6 +64,15 @@
    "tabname": "Changelog",
    "class": "DepictionStackView",
    "views": [
+    {
+     "class": "DepictionSubheaderView",
+     "title": "1.2.0",
+     "useBoldText": true
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "- One Settings pane for the whole kit. AntiDarkSword is now under **OkasiKit → Security** instead of its own Settings entry.\n- New logo and an animated header showing what's switched on.\n- Each area has its own page, and the main list shows its current state (On, Blocked, iOS 18.7, …).\n- Performance service switches are greyed out while Trim is off.\n- Deep links: `prefs:root=OkasiKit&path=security|hotspot|update|appstore|containers|performance`."
+    },
     {
      "class": "DepictionSubheaderView",
      "title": "1.1.0",
