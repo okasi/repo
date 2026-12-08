@@ -26,14 +26,14 @@
 				<string>1×</string>
 				<string>1.5×</string>
 				<string>2×</string>
-				<string>3×</string>
+				<string>2.5×</string>
 			</array>
 			<key>validValues</key>
 			<array>
 				<real>1.0</real>
 				<real>1.5</real>
 				<real>2.0</real>
-				<real>3.0</real>
+				<real>2.5</real>
 			</array>
 		</dict>
 		<dict>

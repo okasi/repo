@@ -47,7 +47,7 @@ static double gSpeed = 1;
 static void OKLoadSpeed(void) {
     NSDictionary *p = OKReadPrefs();
     double s = [p[@"animSpeed"] respondsToSelector:@selector(doubleValue)] ? [p[@"animSpeed"] doubleValue] : 1;
-    gSpeed = (OKBool(p, @"animInApps") && s >= 0.25 && s <= 10) ? s : 1;
+    gSpeed = (OKBool(p, @"animInApps") && s >= 0.25 && s <= 10) ? MIN(s, OK_MAX_SPEED) : 1;
 }
 
 static BOOL OKLayerPaused(CALayer *l) {
