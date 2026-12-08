@@ -100,7 +100,7 @@ Long-press an App Store app → **Keep Running**. When you leave a kept app or l
 - **Speed Up Apps Too** (on by default) applies the same speed inside apps: short one-off animations such as opening a page in Settings, sheets and fades (a Settings page push goes from 0.35 s to 0.14 s at 2.5×). Animations on a paused layer, which is how swipe-back follows your finger, and long or repeating ones keep their own timing.
 - **Skip Icon Fly-In on Unlock** and **Calm Icons While Editing** (no jiggle in edit mode).
 - **TV Lock Animation** squashes the screen into a glowing line, then a dot, then darkness, before the screen turns off from the side button or auto-lock. It is skipped with Reduce Motion, and keeps its own pace whatever the Animation Speed.
-- **Button Pop-Outs** push a black, iOS 26-style bulge out of the screen edge (with smooth fillets, springing back on release) next to the volume buttons, the ringer switch and the side button while you press them, staying out for as long as a button is held. Button positions are estimated per screen size (home-button phones and X-style phones); iPads aren't supported.
+- **Button Pop-Outs** push a black, iOS 26-style bulge out of the screen edge (with smooth fillets, springing back on release) next to the volume buttons, the ringer switch and the side button while you press them, staying out for as long as a button is held. On 4.7" iPhones (iPhone 6–8, SE 2/3) the positions come from Apple's dimensional drawing and line up with the buttons; on other sizes they are estimated per screen size (home-button and X-style phones). iPads aren't supported.
 - **Preview TV Lock** / **Preview Pop-Outs** play the effects without locking or pressing anything.
 
 ### Themes
