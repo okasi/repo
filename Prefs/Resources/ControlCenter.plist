@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Control Center’s Wi-Fi and Bluetooth buttons normally only disconnect until tomorrow. With these on, tapping a lit button turns the radio fully off, like the switch in Settings. Tapping it again turns it back on.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>ccWifiOff</string>
+			<key>label</key>
+			<string>Wi-Fi Turns Fully Off</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>ccBluetoothOff</string>
+			<key>label</key>
+			<string>Bluetooth Turns Fully Off</string>
+		</dict>
+	</array>
+	<key>title</key>
+	<string>ControlCenter</string>
+</dict>
+</plist>

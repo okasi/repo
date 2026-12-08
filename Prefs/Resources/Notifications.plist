@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Tints banners and Lock Screen notifications with the main colour of the app’s icon.</string>
+			<key>label</key>
+			<string>Colour</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>bannerTint</string>
+			<key>label</key>
+			<string>Tint With App Colour</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>bannerBorder</string>
+			<key>label</key>
+			<string>Coloured Outline</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>How strongly the colour shows through.</string>
+			<key>label</key>
+			<string>Strength</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSliderCell</string>
+			<key>default</key>
+			<real>0.35</real>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>bannerTintStrength</string>
+			<key>max</key>
+			<real>0.8</real>
+			<key>min</key>
+			<real>0.1</real>
+			<key>showValue</key>
+			<false/>
+		</dict>
+	</array>
+	<key>title</key>
+	<string>Notifications</string>
+</dict>
+</plist>

@@ -1,8 +1,8 @@
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = OKSystem
-OKSystem_FILES = Tweak.x
+OKSystem_FILES = Tweak.x Extras.x
 OKSystem_CFLAGS = -fobjc-arc
-OKSystem_FRAMEWORKS = UIKit MobileCoreServices
+OKSystem_FRAMEWORKS = UIKit QuartzCore MobileCoreServices
 
 include $(THEOS_MAKE_PATH)/tweak.mk

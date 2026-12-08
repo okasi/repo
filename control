@@ -1,8 +1,8 @@
 Package: com.okasi.okasikit
 Name: OkasiKit
-Version: 1.2.0
+Version: 1.3.0
 Architecture: iphoneos-arm64
-Description: AntiDarkSword exploit mitigation, Personal Hotspot keep-awake and VPN sharing, OTA badge and update blocking, background-service trimming, newer-iOS App Store downloads (MuffinStore) and per-app data containers, in one package.
+Description: AntiDarkSword exploit mitigation, Personal Hotspot keep-awake and VPN sharing, OTA blocking, newer-iOS App Store apps, per-app data containers, keep-running apps, faster animations with TV lock and button pop-outs, app-coloured notifications, real Control Center Wi-Fi/Bluetooth off, a charge limit, background-service trimming and clean up, in one package.
 Maintainer: okasi
 Author: okasi
 Section: Tweaks
@@ -11,6 +11,7 @@ Depiction: https://okasi.github.io/repo/depictions/com.okasi.okasikit.html
 SileoDepiction: https://okasi.github.io/repo/depictions/com.okasi.okasikit.json
 Icon: https://okasi.github.io/repo/CydiaIcon.png
 Depends: firmware (>= 15.0), mobilesubstrate, preferenceloader, com.opa334.altlist, python3
+Recommends: com.tigisoftware.filza
 Conflicts: com.eolnmsuk.antidarksword, dev.mineek.appstoretroller
 Replaces: com.eolnmsuk.antidarksword
 Provides: com.eolnmsuk.antidarksword

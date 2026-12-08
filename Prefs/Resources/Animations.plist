@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Speeds up SpringBoard’s own animations: opening and closing apps, the app switcher, folders and unlocking. Changes apply right away.</string>
+			<key>label</key>
+			<string>Speed</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSegmentCell</string>
+			<key>default</key>
+			<real>1.0</real>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>animSpeed</string>
+			<key>validTitles</key>
+			<array>
+				<string>1×</string>
+				<string>1.5×</string>
+				<string>2×</string>
+				<string>3×</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<real>1.0</real>
+				<real>1.5</real>
+				<real>2.0</real>
+				<real>3.0</real>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>animNoFlyIn</string>
+			<key>label</key>
+			<string>Skip Icon Fly-In on Unlock</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>animNoJiggle</string>
+			<key>label</key>
+			<string>Calm Icons While Editing</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>TV Lock plays an old-TV switch-off when the screen locks. Button Pop-Outs show a small pill at the edge of the screen next to the button you press, like iOS 18.</string>
+			<key>label</key>
+			<string>Effects</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>tvLock</string>
+			<key>label</key>
+			<string>TV Lock Animation</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>popOutButtons</string>
+			<key>label</key>
+			<string>Button Pop-Outs</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>previewTV</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Preview TV Lock</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>previewPopOut</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Preview Pop-Outs</string>
+		</dict>
+	</array>
+	<key>title</key>
+	<string>Animations</string>
+</dict>
+</plist>
