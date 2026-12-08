@@ -64,6 +64,7 @@ static inline NSDictionary *OKDefaults(void) {
         @"chargeLimitEnabled": @NO,
         @"chargeLimit": @80,
         @"chargeSound": @YES,           // the chime when charging starts
+        @"skipLockScreen": @NO,         // wake straight to the Home Screen
         @"cleanAppCaches": @YES,
         @"cleanLogs": @YES,
         @"cleanAptCache": @YES,

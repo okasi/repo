@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Pressing the side or Home button goes straight to the Home Screen (or the app you were in) instead of the Lock Screen. With a passcode set, Touch ID or the passcode is still needed whenever iOS would ask for it, so this never makes the phone less secure.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>skipLockScreen</string>
+			<key>label</key>
+			<string>Skip Lock Screen</string>
+		</dict>
+	</array>
+	<key>title</key>
+	<string>LockScreen</string>
+</dict>
+</plist>

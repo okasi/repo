@@ -38,6 +38,8 @@ static NSDictionary<NSString *, OKSection *> *OKSections(void) {
                                        blurb:@"Chosen apps stay alive in the background, even with the phone locked."],
             @"animations": [OKSection title:@"Animations" subtitle:@"Speed · TV lock · pop-outs" symbol:@"wand.and.stars" color:0xFF8AD8 color2:0xC23BD4 plist:@"Animations"
                                       blurb:@"Snappier SpringBoard, an old-TV lock, and iOS 18 button pop-outs."],
+            @"lockscreen": [OKSection title:@"Lock Screen" subtitle:@"Wake to the Home Screen" symbol:@"lock.open.fill" color:0x9AA5FF color2:0x5865F2 plist:@"LockScreen"
+                                      blurb:@"Skip the Lock Screen: wake straight to the Home Screen."],
             @"themes": [OKSection title:@"Themes" subtitle:@"Anemone-style icon themes" symbol:@"paintbrush.fill" color:0xFFB36B color2:0xE0457B plist:@"Themes"
                                   blurb:@"Anemone and SnowBoard icon themes, applied live — no respring."],
             @"notifications": [OKSection title:@"Notifications" subtitle:@"App-coloured banners" symbol:@"bell.badge.fill" color:0xFF8A65 color2:0xF0413A plist:@"Notifications"
@@ -59,7 +61,7 @@ static NSDictionary<NSString *, OKSection *> *OKSections(void) {
 static NSArray<NSArray<NSString *> *> *OKSectionGroups(void) {
     return @[ @[ @"security", @"hotspot", @"update" ],
               @[ @"appstore", @"containers", @"keeprunning" ],
-              @[ @"animations", @"themes", @"notifications", @"controlcenter" ],
+              @[ @"animations", @"themes", @"lockscreen", @"notifications", @"controlcenter" ],
               @[ @"battery", @"performance", @"cleanup" ],
               @[ @"extras" ] ];
 }
@@ -160,6 +162,7 @@ static NSString *OKBytes(unsigned long long b) {
         if (!OKBool(p, @"themingEnabled") || !t.count) return @"Off";
         return t[0];
     }
+    if ([sid isEqual:@"lockscreen"]) return OKBool(p, @"skipLockScreen") ? @"Skipped" : @"Off";
     if ([sid isEqual:@"notifications"]) return OKBool(p, @"bannerTint") ? @"Tinted" : @"Off";
     if ([sid isEqual:@"controlcenter"]) return OKBool(p, @"ccWifiOff") || OKBool(p, @"ccBluetoothOff") ? @"On" : @"Off";
     if ([sid isEqual:@"battery"]) {
@@ -339,7 +342,7 @@ static NSString *OKBytes(unsigned long long b) {
     if (feat) {
         NSDictionary *need = @{ @"animSpeed": @"speed", @"animNoFlyIn": @"flyIn", @"animNoJiggle": @"jiggle", @"tvLock": @"tvLock",
                                 @"popOutButtons": @"popOut", @"keepAliveEnabled": @"keepAlive", @"bannerTint": @"banners",
-                                @"bannerBorder": @"banners", @"bannerTintStrength": @"banners", @"ccWifiOff": @"ccWifi", @"ccBluetoothOff": @"ccBluetooth", @"themingEnabled": @"themes", @"chargeSound": @"chargeSound" };
+                                @"bannerBorder": @"banners", @"bannerTintStrength": @"banners", @"ccWifiOff": @"ccWifi", @"ccBluetoothOff": @"ccBluetooth", @"themingEnabled": @"themes", @"chargeSound": @"chargeSound", @"skipLockScreen": @"skipLock" };
         NSMutableArray *missing = [NSMutableArray array];
         for (PSSpecifier *s in specs) {
             NSString *f = need[[s propertyForKey:@"key"] ?: @""];
