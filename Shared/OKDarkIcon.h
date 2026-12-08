@@ -1,6 +1,8 @@
-// Dark versions of app icons a dark theme doesn't cover, in the style of the
-// theme's own (Solid Glass Dark): the app's background becomes a dark
-// graphite plate, and the glyph stays on top of it.
+// Dark versions of light app icons, in the style of a dark theme's own
+// (Solid Glass Dark): the icon's background becomes a dark graphite plate,
+// and the glyph stays on top of it. OkasiKit uses it only for the white icons
+// a dark theme ships (Google apps, Office, …), so everything else keeps the
+// artwork its theme or app gave it.
 //
 //   - Coloured background, light glyph (App Store, Messages, most apps):
 //     the glyph takes the background's colour, like iOS 18 dark icons.
@@ -16,6 +18,9 @@
 
 #pragma once
 #import <UIKit/UIKit.h>
+
+// Theme icons count as light (and get darkened) above this edge luminance.
+#define OK_DARK_MIN_BACKGROUND 0.85f
 
 typedef struct { float r, g, b; } OKRGB;
 
@@ -39,8 +44,11 @@ static inline float OKSmooth(float e0, float e1, float x) {
 // Why the last call returned nil (for debugging).
 static const char *okDarkWhy = "";
 
-// Returns nil when the icon should stay as it is (already dark, or unreadable).
-static inline UIImage *OKDarkIcon(UIImage *src) {
+// Returns nil when the icon should stay as it is (already dark, or unreadable),
+// or, with a minBackground above 0, unless its background is plain (not
+// busy), neutral and at least that light (0–1 luminance). Pass 0 to convert
+// any icon.
+static inline UIImage *OKDarkIcon(UIImage *src, float minBackground) {
     okDarkWhy = "";
     CGImageRef cg = src.CGImage;
     if (!cg) { okDarkWhy = "no CGImage"; return nil; }
@@ -143,6 +151,8 @@ static inline UIImage *OKDarkIcon(UIImage *src) {
     fprintf(stderr, "  fit %d/%d tol %.2f dv %.2f dh %.2f bgLum %.2f sat %.2f\n", fit, total, tol, dv, dh, bgLum, bgSat);
 #endif
     if (!busy && bgLum < 0.2f) { okDarkWhy = "already dark"; CGContextRelease(ctx); CGColorSpaceRelease(cs); free(px); return nil; }
+    if (minBackground > 0 && (busy || bgSat >= 0.2f)) { okDarkWhy = "background not plain white"; CGContextRelease(ctx); CGColorSpaceRelease(cs); free(px); return nil; }
+    if (bgLum < minBackground) { okDarkWhy = "background not light"; CGContextRelease(ctx); CGColorSpaceRelease(cs); free(px); return nil; }
     BOOL lightBg = bgSat < 0.2f && bgLum > 0.55f;
     BOOL lightBusy = busy && bgLum > 0.6f;
 

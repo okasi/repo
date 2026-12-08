@@ -80,7 +80,7 @@ static NSSet *gThemeBundles;
 static NSDictionary *gThemeIcons;
 static NSCache *gThemeCache;
 static UIImage *gThemeMask;
-static BOOL gThemeDark;   // a dark theme: app icons it lacks (or has light) are darkened
+static BOOL gThemeDark;   // a dark theme: its white icons are darkened
 
 static void OKLoadThemes(void) {
     gThemes = OKEnabledThemes(OKReadPrefs());
@@ -91,14 +91,14 @@ static void OKLoadThemes(void) {
     gThemeDark = gThemes.count && OKThemeIsDark(gThemes[0], OKThemeInfo(gThemes[0]));
 }
 
-// The dark version of an app icon (cached); the icon itself when it's
-// already dark or the theme isn't a dark one.
+// A dark theme's white icon (Gmail, …) in the theme's dark style (cached);
+// any other icon is returned as it is.
 static UIImage *OKDarkAppIcon(NSString *bid, UIImage *img) {
     if (!gThemeDark || !img || !bid) return img;
     NSString *key = [NSString stringWithFormat:@"dark/%@/%p/%.0fx%.0f@%.0f", bid, img.CGImage, img.size.width, img.size.height, img.scale];
     id hit = [gThemeCache objectForKey:key];
     if (hit) return hit == NSNull.null ? img : hit;
-    UIImage *d = OKDarkIcon(img);
+    UIImage *d = OKDarkIcon(img, OK_DARK_MIN_BACKGROUND);
     [gThemeCache setObject:d ?: (id)NSNull.null forKey:key];
     return d ?: img;
 }
@@ -170,10 +170,10 @@ static CGFloat OKIconFormatSide(int format) {
     return OKThemeBundleImage(NSBundle.mainBundle, name) ?: %orig;
 }
 + (UIImage *)_applicationIconImageForBundleIdentifier:(NSString *)bid format:(int)format scale:(CGFloat)scale {
-    return OKThemeAppIcon(bid, OKIconFormatSide(format), scale) ?: OKDarkAppIcon(bid, %orig);
+    return OKThemeAppIcon(bid, OKIconFormatSide(format), scale) ?: %orig;
 }
 + (UIImage *)_applicationIconImageForBundleIdentifier:(NSString *)bid format:(int)format {
-    return OKThemeAppIcon(bid, OKIconFormatSide(format), 0) ?: OKDarkAppIcon(bid, %orig);
+    return OKThemeAppIcon(bid, OKIconFormatSide(format), 0) ?: %orig;
 }
 %end
 %end
@@ -216,8 +216,6 @@ static UIImage *OKThemeSettingsIcon(PSSpecifier *spec, UIImage *orig) {
     CGSize size = orig.size.width > 0 ? orig.size : CGSizeMake(29, 29);
     if ([ident containsString:@"."] && gThemeIcons[ident])   // an app's row
         return OKThemeAppIcon(ident, size.width, orig.scale);
-    if ([ident containsString:@"."] && gThemeDark)          // an app the theme lacks
-        return OKDarkAppIcon(ident, orig);
     NSString *title = [spec respondsToSelector:@selector(name)] ? [spec valueForKey:@"name"] : nil;
     NSBundle *pui = [NSBundle bundleWithIdentifier:@"com.apple.preferences-ui-framework"];
     UIImage *img = pui ? OKThemeBundleImage(pui, OKSettingsIconName(ident, title)) : nil;
