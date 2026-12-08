@@ -24,7 +24,12 @@
 @end
 @interface MCMContainerIdentity : MCMContainerIdentityMinimal
 @property (readonly) BOOL transient;
-+ (instancetype)containerIdentityWithUserIdentity:(MCMUserIdentity *)user identifier:(NSString *)identifier containerClass:(unsigned long long)cls platform:(unsigned int)platform transient:(BOOL)transient error:(id *)error;
+// iOS 15-17
++ (instancetype)containerIdentityWithUserIdentity:(MCMUserIdentity *)user identifier:(NSString *)identifier containerClass:(unsigned long long)cls platform:(unsigned int)platform transient:(BOOL)transient error:(unsigned long long *)error;
+// iOS 18
++ (instancetype)containerIdentityWithUserIdentity:(MCMUserIdentity *)user identifier:(NSString *)identifier containerConfig:(id)config platform:(unsigned int)platform transient:(BOOL)transient userIdentityCache:(id)cache error:(unsigned long long *)error;
+- (id)containerConfig;
+- (id)userIdentityCache;
 @end
 @interface MCMContainerPath : NSObject
 @property (readonly) NSURL *containerRootURL;
@@ -57,6 +62,7 @@ static BOOL gEnabled = YES;
 static __weak MCMContainerCache *gCache;
 static MCMUserIdentity *gUser;
 static unsigned int gPlatform = 2;
+static id gConfig, gUserCache;                             // iOS 18: taken from a real app-data identity
 static __thread const char *tClient;                     // code-signing identifier of the current client
 
 static NSSet<NSString *> *OKExcludedClients(void) {
@@ -85,6 +91,16 @@ static NSURL *OKAltURL(NSString *alt) {
     return u;
 }
 
+static MCMContainerIdentity *OKMakeIdentity(MCMUserIdentity *user, NSString *bid) {
+    Class c = objc_getClass("MCMContainerIdentity");
+    if ([c respondsToSelector:@selector(containerIdentityWithUserIdentity:identifier:containerClass:platform:transient:error:)])
+        return [c containerIdentityWithUserIdentity:user identifier:bid containerClass:MCM_CLASS_APP_DATA platform:gPlatform transient:NO error:NULL];
+    if (gConfig && [c respondsToSelector:@selector(containerIdentityWithUserIdentity:identifier:containerConfig:platform:transient:userIdentityCache:error:)])
+        return [c containerIdentityWithUserIdentity:user identifier:bid containerConfig:gConfig platform:gPlatform transient:NO userIdentityCache:gUserCache error:NULL];
+    os_log_error(gLog, "cannot build a container identity for %{public}@", bid);
+    return nil;
+}
+
 // Point the kernel sandbox's container mapping for `bid` at whatever container
 // is active now. Never called on a class cache's queue (the cache lookups
 // below dispatch_sync onto it), so always hop to a global queue first.
@@ -93,7 +109,7 @@ static void OKRemap(NSString *bid) {
         MCMContainerCache *cache = gCache;
         MCMUserIdentity *user = gUser;
         if (!cache || !user) return;
-        MCMContainerIdentity *ident = [%c(MCMContainerIdentity) containerIdentityWithUserIdentity:user identifier:bid containerClass:MCM_CLASS_APP_DATA platform:gPlatform transient:NO error:NULL];
+        MCMContainerIdentity *ident = OKMakeIdentity(user, bid);
         MCMContainerCacheEntry *entry = ident ? [cache entryForContainerIdentity:ident error:NULL] : nil;   // redirected if an alternate is active
         NSURL *url = entry.containerPath.containerRootURL;
         if (!url) return;
@@ -149,6 +165,7 @@ static NSString *OKFixKey(MCMContainerCacheEntry *entry, NSString *identifier) {
     return identifier;
 }
 
+%group Core
 %hook MCMContainerClassCache
 
 - (id)cacheEntryForIdentifier:(NSString *)identifier {
@@ -163,10 +180,23 @@ static NSString *OKFixKey(MCMContainerCacheEntry *entry, NSString *identifier) {
 
 - (id)setCacheEntry:(id)entry forIdentifier:(NSString *)identifier { return %orig(entry, OKFixKey(entry, identifier)); }
 - (id)setCacheEntry:(id)entry forIdentifier:(NSString *)identifier writeThrough:(BOOL)writeThrough { return %orig(entry, OKFixKey(entry, identifier), writeThrough); }
-- (id)_setEntry:(id)entry forIdentifier:(NSString *)identifier writeThrough:(BOOL)writeThrough { return %orig(entry, OKFixKey(entry, identifier), writeThrough); }
 
 %end
+%end
 
+%group SetEntry16
+%hook MCMContainerClassCache
+- (id)_setEntry:(id)entry forIdentifier:(NSString *)identifier writeThrough:(BOOL)writeThrough { return %orig(entry, OKFixKey(entry, identifier), writeThrough); }
+%end
+%end
+
+%group SetEntry18
+%hook MCMContainerClassCache
+- (id)_setEntry:(id)entry forIdentifier:(NSString *)identifier containerPath:(id)path writeThrough:(BOOL)writeThrough replace:(BOOL)replace { return %orig(entry, OKFixKey(entry, identifier), path, writeThrough, replace); }
+%end
+%end
+
+%group CoreCache
 %hook MCMContainerCache
 
 - (id)entryForContainerIdentity:(MCMContainerIdentity *)identity error:(id *)error {
@@ -174,6 +204,10 @@ static NSString *OKFixKey(MCMContainerCacheEntry *entry, NSString *identifier) {
     if (!gUser && [identity respondsToSelector:@selector(containerClass)] && identity.containerClass == MCM_CLASS_APP_DATA && identity.userIdentity) {
         gUser = identity.userIdentity;
         gPlatform = identity.platform;
+    }
+    if (!gConfig && [identity respondsToSelector:@selector(containerConfig)] && identity.containerClass == MCM_CLASS_APP_DATA) {
+        gConfig = [identity containerConfig];
+        if ([identity respondsToSelector:@selector(userIdentityCache)]) gUserCache = [identity userIdentityCache];
     }
     return %orig;
 }
@@ -188,6 +222,7 @@ static NSString *OKFixKey(MCMContainerCacheEntry *entry, NSString *identifier) {
     return %orig(user, identifier, cls, altURL ?: url);
 }
 
+%end
 %end
 
 // Track which client each command runs for. Every MCMCommand subclass defines
@@ -243,14 +278,38 @@ static void OKHookCommands(void) {
     free(classes);
 }
 
+static BOOL OKHas(const char *cls, SEL sel, const char *ret) {
+    Method m = class_getInstanceMethod(objc_getClass(cls), sel);
+    char r[8] = {0};
+    if (m) method_getReturnType(m, r, sizeof(r));
+    if (!m || r[0] != ret[0]) { os_log_error(gLog, "missing or changed: -[%{public}s %{public}s]", cls, sel_getName(sel)); return NO; }
+    return YES;
+}
+
 %ctor {
     gLog = os_log_create("com.okasi.okasikit", "containers");
     gAltURLs = [NSMutableDictionary dictionary];
+    // Containers only redirect when every piece is present; otherwise the
+    // daemon runs untouched (and okctl still manages container state).
+    BOOL core = OKHas("MCMContainerClassCache", @selector(cacheEntryForIdentifier:), "@")
+        && OKHas("MCMContainerClassCache", @selector(setCacheEntry:forIdentifier:), "@")
+        && OKHas("MCMContainerClassCache", @selector(setCacheEntry:forIdentifier:writeThrough:), "@")
+        && OKHas("MCMContainerCache", @selector(entryForContainerIdentity:error:), "@")
+        && OKHas("MCMContainerCache", @selector(_concurrent_setSandboxContainerMappingForUserIdentity:identifier:containerClass:url:), "B")
+        && OKHas("MCMContainerClassCache", @selector(containerClass), "Q");
+    BOOL set16 = class_getInstanceMethod(objc_getClass("MCMContainerClassCache"), @selector(_setEntry:forIdentifier:writeThrough:)) != NULL;
+    BOOL set18 = class_getInstanceMethod(objc_getClass("MCMContainerClassCache"), @selector(_setEntry:forIdentifier:containerPath:writeThrough:replace:)) != NULL;
+    if (!core || !(set16 || set18)) { os_log_error(gLog, "OKContainers disabled: containermanagerd API not recognised"); return; }
     OKReload();
     OKHookCommands();
-    %init;
+    %init(Core);
+    %init(CoreCache);
+    if (set16) %init(SetEntry16);
+    if (set18) %init(SetEntry18);
     int token;
     notify_register_dispatch(OK_NOTIFY_CONT_CHANGED, &token, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(int t) { OKReload(); });
-    notify_register_dispatch(OK_NOTIFY_APPLY, &token, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(int t) { OKReload(); });
+    notify_register_dispatch(OK_NOTIFY_APPLY, &token, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(int t) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ OKReload(); });
+    });
     os_log(gLog, "OKContainers loaded in containermanagerd");
 }

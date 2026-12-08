@@ -3,6 +3,7 @@
 #import <UIKit/UIKit.h>
 #include <notify.h>
 #include <spawn.h>
+#import "../Shared/OKPrefs.h"
 
 @interface LSApplicationWorkspace : NSObject
 + (instancetype)defaultWorkspace;
@@ -21,9 +22,10 @@
 
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
     [super setPreferenceValue:value specifier:specifier];
-    // cfprefsd writes the plist asynchronously; root daemons read the file, so make sure it lands.
-    CFPreferencesAppSynchronize(CFSTR("com.okasi.okasikit"));
-    notify_post("com.okasi.okasikit/apply");
+    CFPreferencesAppSynchronize((__bridge CFStringRef)OK_DOMAIN);
+    NSString *key = [specifier propertyForKey:@"key"];
+    if (key.length) OKWriteSetting(key, value);
+    notify_post(OK_NOTIFY_APPLY);
 }
 
 - (void)openMuffinStore {
