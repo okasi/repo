@@ -267,9 +267,9 @@ static BOOL TIsClock(SBIcon *icon) {
     return tClockFace && [icon respondsToSelector:@selector(applicationBundleID)] && [[icon applicationBundleID] isEqualToString:@"com.apple.mobiletimer"];
 }
 
-// The dark version of an app icon, for a dark theme: the app's own icon when
-// the theme has none, or a theme icon that is itself light (some dark themes
-// ship light icons for Gmail, Amazon, …). Cached; nil when already dark.
+// Light-background icons a dark theme ships (Gmail and the other Google apps,
+// Office, …) get a dark version in the theme's style. Other theme icons, and
+// apps the theme doesn't cover, are left as they are. Cached; nil to keep.
 static UIImage *TDarkened(SBIcon *icon, UIImage *orig) {
     if (!tDark || !orig) return nil;
     NSString *bid = [icon respondsToSelector:@selector(applicationBundleID)] ? [icon applicationBundleID] : nil;
@@ -278,7 +278,7 @@ static UIImage *TDarkened(SBIcon *icon, UIImage *orig) {
     NSString *key = [NSString stringWithFormat:@"dark/%@/%p/%.0fx%.0f@%.0f", bid, orig.CGImage, orig.size.width, orig.size.height, orig.scale];
     id hit = [tImages objectForKey:key];
     if (hit) return hit == NSNull.null ? nil : hit;
-    UIImage *d = OKDarkIcon(orig);
+    UIImage *d = OKDarkIcon(orig, OK_DARK_MIN_BACKGROUND);
     [tImages setObject:d ?: (id)NSNull.null forKey:key];
     return d;
 }
@@ -299,8 +299,8 @@ static UIImage *TCalendarBackground(void) {
     UIImage *t = TThemed((SBIcon *)self, &mask);
     if (t) t = TDarkened((SBIcon *)self, t) ?: t;
     if (t) return mask ? TShape(object_getClass(self), TRender(t, info), info) : TRender(t, info);
-    if (tMask || tDark) {
-        UIImage *u = [(SBIcon *)self unmaskedIconImageWithInfo:info];   // darkened below for a dark theme
+    if (tMask) {
+        UIImage *u = [(SBIcon *)self unmaskedIconImageWithInfo:info];
         if (u) return TShape(object_getClass(self), u, info);
     }
     return %orig;
@@ -309,9 +309,7 @@ static UIImage *TCalendarBackground(void) {
     TEnsureExtras();
     if (TIsClock((SBIcon *)self)) return TClockStill(info);
     UIImage *t = TThemed((SBIcon *)self, NULL);
-    if (t) return TRender(TDarkened((SBIcon *)self, t) ?: t, info);
-    UIImage *o = %orig;
-    return TDarkened((SBIcon *)self, o) ?: o;
+    return t ? TRender(TDarkened((SBIcon *)self, t) ?: t, info) : %orig;
 }
 %end
 
