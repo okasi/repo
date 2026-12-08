@@ -65,7 +65,7 @@
     {
      "class": "DepictionTableTextView",
      "title": "Version",
-     "text": "1.4.1"
+     "text": "1.4.2"
     },
     {
      "class": "DepictionTableTextView",
@@ -90,6 +90,15 @@
    "views": [
     {
      "class": "DepictionSubheaderView",
+     "title": "1.4.2",
+     "useBoldText": true
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "- Fixed: the Clock icon showed the stock clock in a frame in the App Library, folders, the app switcher and while apps open and close. It now uses the theme's face with the current time there too.\n- Themes: one theme at a time; choosing one turns the others off."
+    },
+    {
+     "class": "DepictionSubheaderView",
      "title": "1.4.1",
      "useBoldText": true
     },
@@ -104,7 +113,7 @@
     },
     {
      "class": "DepictionMarkdownView",
-     "markdown": "- **Themes:** OkasiKit's own Anemone-compatible icon theme engine. Install a theme (Solid Glass, for example), then turn it on in Settings → OkasiKit → Themes. Several themes can be on at once, and changes apply without a respring.\n- Theme packages that depend on Anemone now install, since OkasiKit provides it."
+     "markdown": "- **Themes:** OkasiKit's own Anemone-compatible icon theme engine. Install a theme (Solid Glass, for example), then turn it on in Settings → OkasiKit → Themes. Changes apply without a respring.\n- Theme packages that depend on Anemone now install, since OkasiKit provides it."
     },
     {
      "class": "DepictionSubheaderView",
