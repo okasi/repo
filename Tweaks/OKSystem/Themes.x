@@ -1,13 +1,21 @@
 // Themes: Anemone-compatible icon themes (SpringBoard).
 //
-// Reads Anemone/SnowBoard-format themes from /var/jb/Library/Themes and swaps
-// app icons on the Home Screen, dock, folders, App Library and app switcher
-// for the theme's IconBundles/<bundle id>-large.png. Several themes can be on
-// at once; the first one listed that has an icon for an app wins. Changes
-// apply live: SpringBoard's icon caches are purged and every icon reloads.
+// Reads Anemone/SnowBoard-format themes from /var/jb/Library/Themes:
+//  - IconBundles/<bundle id>-large.png replaces that app's icon on the Home
+//    Screen, dock, folders, App Library and app switcher;
+//  - Bundles/com.apple.mobileicons.framework/AppIconMask gives every icon,
+//    themed or not, the theme's shape (the system shape otherwise);
+//  - the Calendar icon is drawn on the theme's background with its
+//    CalendarIconDaySettings / CalendarIconDateSettings colours;
+//  - the Clock icon gets the theme's ClockIconBackgroundSquare face and hands
+//    coloured like the theme's ClockIcon*Hand images.
+// Several themes can be on at once; the first one listed wins. Changes apply
+// live: SpringBoard's icon caches are purged and every icon reloads.
 #import <UIKit/UIKit.h>
 #import <os/log.h>
 #include <notify.h>
+#include <sys/sysctl.h>
+#import <objc/message.h>
 #import "../../Shared/OKPrefs.h"
 #import "../../Shared/OKThemes.h"
 #import "../../Shared/OKHook.h"
@@ -17,10 +25,15 @@ typedef struct { CGSize size; CGFloat scale; CGFloat continuousCornerRadius; } O
 @interface SBIcon : NSObject
 - (NSString *)applicationBundleID;
 - (void)reloadIconImage;
+- (UIImage *)unmaskedIconImageWithInfo:(OKIconImageInfo)info;
 + (UIImage *)iconImageFromUnmaskedImage:(UIImage *)image info:(OKIconImageInfo)info;
 @end
 @interface SBHIconImageCache : NSObject
 - (void)purgeAllCachedImages;
+@end
+@interface SBIconImageView : UIView
+- (void)clearCachedImages;
+- (void)updateImageAnimated:(BOOL)animated;
 @end
 
 static os_log_t tLog;
@@ -28,24 +41,41 @@ static NSDictionary<NSString *, NSArray *> *tIndex;   // bundle id -> @[path, @(
 static NSArray *tActive;                              // enabled theme names, in priority order
 static NSCache *tImages;
 static NSHashTable *tCaches;
-static NSDate *tStamp;                                // newest change among the enabled themes' icon folders
+static NSHashTable *tImageViews;
+static NSHashTable *tFolderCaches;                    // folder mini-grid caches                      // icon image views, redrawn on a theme change
+static NSDate *tStamp;                                // newest change among the enabled themes' folders
+static UIImage *tMask;                                // the theme's icon shape, if it has one
+static UIImage *tClockFace;                           // ClockIconBackgroundSquare
+static UIColor *tHandColor, *tSecondsColor;           // from the theme's clock hand images
+static NSDictionary *tCalDay, *tCalDate;              // Calendar text settings
+static BOOL tExtrasPending;                           // load them on first use (UIImage needs UIScreen)
+
+#pragma mark - Theme files
 
 // Installing, updating or removing a theme package changes its folder's date.
 static NSDate *TStamp(NSArray *enabled) {
     NSDate *newest = [NSDate distantPast];
     NSFileManager *fm = [NSFileManager defaultManager];
     for (NSString *n in [enabled arrayByAddingObject:@""]) {
-        NSString *path = n.length ? [OKThemePath(n) stringByAppendingPathComponent:@"IconBundles"] : OK_THEMES_DIR;
-        NSDate *d = [fm attributesOfItemAtPath:path error:nil].fileModificationDate;
-        if (d && [d compare:newest] == NSOrderedDescending) newest = d;
+        for (NSString *sub in n.length ? @[ @"IconBundles", @"Bundles" ] : @[ @"" ]) {
+            NSString *path = n.length ? [OKThemePath(n) stringByAppendingPathComponent:sub] : OK_THEMES_DIR;
+            NSDate *d = [fm attributesOfItemAtPath:path error:nil].fileModificationDate;
+            if (d && [d compare:newest] == NSOrderedDescending) newest = d;
+        }
     }
     return newest;
 }
 
-static NSArray *TEnabled(void) {
-    NSDictionary *p = OKReadPrefs();
-    if (!OKBool(p, @"themingEnabled")) return @[];
-    return [p[@"themes"] isKindOfClass:NSArray.class] ? p[@"themes"] : @[];
+static NSArray *TEnabled(void) { return OKEnabledThemes(OKReadPrefs()); }
+
+static UIImage *TLoad(NSString *path) {
+    if (!path) return nil;
+    UIImage *img = [tImages objectForKey:path];
+    if (!img) {
+        img = [UIImage imageWithContentsOfFile:path];
+        if (img) [tImages setObject:img forKey:path];
+    }
+    return img;
 }
 
 static UIImage *TThemed(SBIcon *icon, BOOL *mask) {
@@ -54,44 +84,184 @@ static UIImage *TThemed(SBIcon *icon, BOOL *mask) {
     NSArray *e = bid ? tIndex[bid] : nil;
     if (!e) return nil;
     if (mask) *mask = [e[1] boolValue];
-    UIImage *img = [tImages objectForKey:e[0]];
-    if (!img) {
-        img = [UIImage imageWithContentsOfFile:e[0]];
-        if (img) [tImages setObject:img forKey:e[0]];
-    }
-    return img;
+    return TLoad(e[0]);
 }
 
-// Draw the theme's icon at the size SpringBoard asked for.
-static UIImage *TRender(UIImage *src, OKIconImageInfo info) {
+// Average colour of an image's visible pixels (for clock hands).
+static UIColor *TAverageColor(UIImage *img) {
+    if (!img.CGImage) return nil;
+    enum { N = 24 };
+    uint8_t px[N * N * 4] = {0};
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(px, N, N, 8, N * 4, cs, kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return nil;
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, N, N), img.CGImage);
+    CGContextRelease(ctx);
+    double r = 0, g = 0, b = 0, a = 0;
+    for (int i = 0; i < N * N; i++) { r += px[i * 4]; g += px[i * 4 + 1]; b += px[i * 4 + 2]; a += px[i * 4 + 3]; }
+    if (a < 1) return nil;
+    return [UIColor colorWithRed:MIN(1, r / a) green:MIN(1, g / a) blue:MIN(1, b / a) alpha:1];
+}
+
+static UIColor *THex(id v, UIColor *fallback) {
+    if (![v isKindOfClass:NSString.class]) return fallback;
+    NSString *s = [v stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"# "]];
+    if (s.length != 6 && s.length != 8) return fallback;
+    unsigned long long x = 0;
+    if (![[NSScanner scannerWithString:s] scanHexLongLong:&x]) return fallback;
+    if (s.length == 8) return [UIColor colorWithRed:((x >> 24) & 255) / 255.0 green:((x >> 16) & 255) / 255.0 blue:((x >> 8) & 255) / 255.0 alpha:(x & 255) / 255.0];
+    return [UIColor colorWithRed:((x >> 16) & 255) / 255.0 green:((x >> 8) & 255) / 255.0 blue:(x & 255) / 255.0 alpha:1];
+}
+
+// Everything besides app icons, from the first enabled theme that has it.
+static void TLoadExtras(NSArray *enabled) {
+    // Runs while SpringBoard loads, before UIScreen exists: ask the kernel instead.
+    char model[64] = {0};
+    size_t len = sizeof(model) - 1;
+    sysctlbyname("hw.machine", model, &len, NULL, 0);
+    BOOL pad = strncmp(model, "iPad", 4) == 0;
+    CGFloat scale = 3;   // masks are drawn scaled, so the sharpest one is fine
+    tMask = TLoad(OKThemeBundleFile(enabled, @"com.apple.mobileicons.framework", @"AppIconMask", scale, pad));
+    NSString *face = nil;
+    for (NSString *t in enabled) {
+        NSString *p = [OKThemePath(t) stringByAppendingPathComponent:@"IconBundles/ClockIconBackgroundSquare-large.png"];
+        if ([[NSFileManager defaultManager] fileExistsAtPath:p]) { face = p; break; }
+    }
+    tClockFace = TLoad(face ?: OKThemeBundleFile(enabled, @"com.apple.springboard", @"ClockIconBackgroundSquare-large", 1, pad));
+    tHandColor = TAverageColor(TLoad(OKThemeBundleFile(enabled, @"com.apple.mobiletimer", @"ClockIconMinuteHand", 3, pad)))
+              ?: TAverageColor(TLoad(OKThemeBundleFile(enabled, @"com.apple.mobiletimer", @"ClockIconHourHand", 3, pad)));
+    tSecondsColor = TAverageColor(TLoad(OKThemeBundleFile(enabled, @"com.apple.mobiletimer", @"ClockIconSecondHand", 3, pad)));
+    tCalDay = tCalDate = nil;
+    for (NSString *t in enabled) {
+        NSDictionary *info = OKThemeInfo(t);
+        if (!tCalDay && [info[@"CalendarIconDaySettings"] isKindOfClass:NSDictionary.class]) tCalDay = info[@"CalendarIconDaySettings"];
+        if (!tCalDate && [info[@"CalendarIconDateSettings"] isKindOfClass:NSDictionary.class]) tCalDate = info[@"CalendarIconDateSettings"];
+    }
+}
+
+// Called from the hooks: icons are drawn only once UIKit is up.
+static void TEnsureExtras(void) {
+    if (!tExtrasPending) return;
+    tExtrasPending = NO;
+    TLoadExtras(tActive);
+}
+
+#pragma mark - Drawing
+
+static UIGraphicsImageRenderer *TRenderer(OKIconImageInfo info, CGSize *outSize) {
     CGSize size = info.size.width > 0 ? info.size : CGSizeMake(60, 60);
+    if (outSize) *outSize = size;
     UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
     fmt.scale = info.scale > 0 ? info.scale : UIScreen.mainScreen.scale;
     fmt.opaque = NO;
-    return [[[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *c) {
-        [src drawInRect:(CGRect){ CGPointZero, size }];
+    return [[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt];
+}
+
+// Draw an image at the size SpringBoard asked for.
+static UIImage *TRender(UIImage *src, OKIconImageInfo info) {
+    CGSize size;
+    UIGraphicsImageRenderer *r = TRenderer(info, &size);
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *c) { [src drawInRect:(CGRect){ CGPointZero, size }]; }];
+}
+
+// Cut an unmasked icon to the theme's shape, or the system's if it has none.
+static UIImage *TShape(Class iconClass, UIImage *unmasked, OKIconImageInfo info) {
+    if (tMask) {
+        CGSize size;
+        UIGraphicsImageRenderer *r = TRenderer(info, &size);
+        UIImage *mask = tMask;
+        return [r imageWithActions:^(UIGraphicsImageRendererContext *c) {
+            CGRect rect = { CGPointZero, size };
+            [unmasked drawInRect:rect];
+            [mask drawInRect:rect blendMode:kCGBlendModeDestinationIn alpha:1];
+        }];
+    }
+    if ([iconClass respondsToSelector:@selector(iconImageFromUnmaskedImage:info:)])
+        return [iconClass iconImageFromUnmaskedImage:unmasked info:info] ?: unmasked;
+    return unmasked;
+}
+
+// The Calendar icon: the theme's background with today's weekday and date.
+static UIImage *TCalendar(UIImage *bg, OKIconImageInfo info) {
+    CGSize size;
+    UIGraphicsImageRenderer *r = TRenderer(info, &size);
+    CGFloat k = size.height / 60.0;
+    NSDate *now = [NSDate date];
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.dateFormat = @"EEE";
+    NSString *day = [f stringFromDate:now].uppercaseString;
+    f.dateFormat = @"d";
+    NSString *date = [f stringFromDate:now];
+    CGFloat daySize = ([tCalDay[@"FontSize"] respondsToSelector:@selector(doubleValue)] ? [tCalDay[@"FontSize"] doubleValue] + 2 : 10) * k;
+    CGFloat dateSize = ([tCalDate[@"FontSize"] respondsToSelector:@selector(doubleValue)] ? [tCalDate[@"FontSize"] doubleValue] : 34) * k;
+    NSDictionary *dayAttrs = @{ NSFontAttributeName: [UIFont systemFontOfSize:daySize weight:UIFontWeightSemibold],
+                                NSForegroundColorAttributeName: THex(tCalDay[@"TextColor"], UIColor.systemRedColor) };
+    NSDictionary *dateAttrs = @{ NSFontAttributeName: [UIFont systemFontOfSize:dateSize weight:UIFontWeightLight],
+                                 NSForegroundColorAttributeName: THex(tCalDate[@"TextColor"], UIColor.blackColor) };
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *c) {
+        [bg drawInRect:(CGRect){ CGPointZero, size }];
+        CGSize ds = [day sizeWithAttributes:dayAttrs];
+        [day drawAtPoint:CGPointMake((size.width - ds.width) / 2, 11.5 * k - ds.height / 2) withAttributes:dayAttrs];
+        CGSize ns = [date sizeWithAttributes:dateAttrs];
+        [date drawAtPoint:CGPointMake((size.width - ns.width) / 2, 35.5 * k - ns.height / 2) withAttributes:dateAttrs];
     }];
 }
 
-static UIImage *TMasked(SBIcon *icon, UIImage *src, BOOL mask, OKIconImageInfo info) {
-    UIImage *img = TRender(src, info);
-    if (!mask) return img;
-    Class cls = [icon class];
-    if ([cls respondsToSelector:@selector(iconImageFromUnmaskedImage:info:)])
-        return [cls iconImageFromUnmaskedImage:img info:info] ?: img;
-    return img;
+// Recolour an image, keeping its shape (clock hands go on layers as CGImages,
+// so UIKit's tint metadata wouldn't survive).
+static UIImage *TTint(UIImage *img, UIColor *color) {
+    if (!img || !color || img.size.width <= 0) return img;
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
+    fmt.scale = img.scale;
+    fmt.opaque = NO;
+    return [[[UIGraphicsImageRenderer alloc] initWithSize:img.size format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *c) {
+        CGRect r = { CGPointZero, img.size };
+        [img drawInRect:r];
+        [color setFill];
+        UIRectFillUsingBlendMode(r, kCGBlendModeSourceIn);
+    }];
 }
+
+static UIImage *TCalendarBackground(void) {
+    NSArray *e = tIndex[@"com.apple.mobilecal"];
+    return e ? TLoad(e[0]) : nil;
+}
+
+#pragma mark - Hooks
 
 %group Themes
 %hook SBLeafIcon
 - (UIImage *)generateIconImageWithInfo:(OKIconImageInfo)info {
+    TEnsureExtras();
     BOOL mask = YES;
     UIImage *t = TThemed((SBIcon *)self, &mask);
-    return t ? TMasked((SBIcon *)self, t, mask, info) : %orig;
+    if (t) return mask ? TShape(object_getClass(self), TRender(t, info), info) : TRender(t, info);
+    if (tMask) {
+        UIImage *u = [(SBIcon *)self unmaskedIconImageWithInfo:info];
+        if (u) return TShape(object_getClass(self), u, info);
+    }
+    return %orig;
 }
 - (UIImage *)unmaskedIconImageWithInfo:(OKIconImageInfo)info {
     UIImage *t = TThemed((SBIcon *)self, NULL);
     return t ? TRender(t, info) : %orig;
+}
+%end
+
+%hook SBIconImageView
+- (void)setIcon:(id)icon location:(id)location animated:(BOOL)animated {
+    %orig;
+    [tImageViews addObject:self];
+}
+%end
+
+%hook SBFolderIconImageCache
+- (id)initWithListLayout:(id)layout {
+    id r = %orig;
+    if (r) [tFolderCaches addObject:r];
+    return r;
 }
 %end
 
@@ -104,6 +274,62 @@ static UIImage *TMasked(SBIcon *icon, UIImage *src, BOOL mask, OKIconImageInfo i
 %end
 %end
 
+%group ThemeCalendar
+%hook SBHCalendarApplicationIcon
+- (UIImage *)generateIconImageWithInfo:(OKIconImageInfo)info {
+    TEnsureExtras();
+    UIImage *bg = TCalendarBackground();
+    if (bg) return TShape(object_getClass(self), TCalendar(bg, info), info);
+    if (tMask) {
+        UIImage *u = [(SBIcon *)self unmaskedIconImageWithInfo:info];
+        if (u) return TShape(object_getClass(self), u, info);
+    }
+    return %orig;
+}
+- (UIImage *)unmaskedIconImageWithInfo:(OKIconImageInfo)info {
+    UIImage *bg = TCalendarBackground();
+    return bg ? TCalendar(bg, info) : %orig;
+}
+%end
+%end
+
+%group ThemeClock
+%hook SBHClockApplicationIconImageView
+- (UIImage *)contentsImage {
+    TEnsureExtras();
+    UIImage *o = %orig;
+    if (!tClockFace || !o) return o;
+    OKIconImageInfo info = { o.size, o.scale, o.size.width * 0.225 };
+    return TShape(NSClassFromString(@"SBHClockApplicationIcon"), TRender(tClockFace, info), info);
+}
+- (UIImage *)squareContentsImage {
+    UIImage *o = %orig;
+    if (!tClockFace || !o) return o;
+    return TRender(tClockFace, (OKIconImageInfo){ o.size, o.scale, 0 });
+}
++ (UIImage *)makeHoursHandImageWithMetrics:(const void *)m {
+    TEnsureExtras();
+    UIImage *o = %orig;
+    return tClockFace && tHandColor ? TTint(o, tHandColor) : o;
+}
++ (UIImage *)makeMinutesHandImageWithMetrics:(const void *)m {
+    TEnsureExtras();
+    UIImage *o = %orig;
+    return tClockFace && tHandColor ? TTint(o, tHandColor) : o;
+}
++ (UIImage *)makeSecondsHandImageWithMetrics:(const void *)m {
+    TEnsureExtras();
+    UIImage *o = %orig;
+    return tClockFace && tSecondsColor ? TTint(o, tSecondsColor) : o;
+}
++ (UIImage *)makeDotImageWithOuterDiameter:(double)outer innerDiameter:(double)inner color:(UIColor *)color isSeconds:(BOOL)secs metrics:(const void *)m {
+    TEnsureExtras();
+    UIColor *c = tClockFace ? (secs ? tSecondsColor : tHandColor) : nil;
+    return %orig(outer, inner, c ?: color, secs, m);
+}
+%end
+%end
+
 // Rebuild the index and redraw every icon if the enabled themes changed.
 static void TApply(BOOL force) {
     NSArray *enabled = TEnabled();
@@ -111,9 +337,11 @@ static void TApply(BOOL force) {
     if (!force && [enabled isEqualToArray:tActive ?: @[]] && [stamp isEqualToDate:tStamp]) return;
     tActive = [enabled copy];
     tStamp = stamp;
-    tIndex = OKThemeIndex(enabled);
     [tImages removeAllObjects];
-    os_log(tLog, "themes %{public}@: %lu icons", enabled, (unsigned long)tIndex.count);
+    tIndex = OKThemeIndex(enabled);
+    tExtrasPending = NO;
+    TLoadExtras(enabled);
+    os_log(tLog, "themes %{public}@: %lu icons, mask %d", enabled, (unsigned long)tIndex.count, tMask != nil);
 
     for (SBHIconImageCache *c in tCaches.allObjects)
         if ([c respondsToSelector:@selector(purgeAllCachedImages)]) [c purgeAllCachedImages];
@@ -123,6 +351,30 @@ static void TApply(BOOL force) {
     NSSet *leaves = [model respondsToSelector:@selector(leafIcons)] ? [model valueForKey:@"leafIcons"] : nil;
     for (SBIcon *icon in leaves)
         if ([icon respondsToSelector:@selector(reloadIconImage)]) [icon reloadIconImage];
+    // Folder icons draw their mini grids from a cache of their own.
+    id root = [model respondsToSelector:@selector(rootFolder)] ? [model valueForKey:@"rootFolder"] : nil;
+    NSArray *all = [root respondsToSelector:@selector(allIcons)] ? [[root valueForKey:@"allIcons"] allObjects] : nil;
+    SEL upd = @selector(folderIcon:containedIconImageDidUpdate:);
+    for (id fi in all) {
+        if (![fi isKindOfClass:NSClassFromString(@"SBFolderIcon")]) continue;
+        id folder = [fi respondsToSelector:@selector(folder)] ? [fi valueForKey:@"folder"] : nil;
+        id inner = [folder respondsToSelector:@selector(icons)] ? [folder valueForKey:@"icons"] : nil;
+        for (id fc in tFolderCaches.allObjects) {
+            if (![fc respondsToSelector:upd]) continue;
+            for (id icon in inner) ((void (*)(id, SEL, id, id))objc_msgSend)(fc, upd, fi, icon);
+        }
+    }
+    SEL didUpdate = @selector(iconImageCache:didUpdateImageForIcon:);
+    for (id fc in tFolderCaches.allObjects) {
+        if (![fc respondsToSelector:didUpdate]) continue;
+        for (id icon in leaves) ((void (*)(id, SEL, id, id))objc_msgSend)(fc, didUpdate, nil, icon);
+    }
+    // Icon views keep the image they were given; have each fetch the new one.
+    for (SBIconImageView *v in tImageViews.allObjects) {
+        if ([v respondsToSelector:@selector(clearCachedImages)]) [v clearCachedImages];
+        if ([v respondsToSelector:@selector(iconViewFolderIconImageCacheDidChange)]) [v performSelector:@selector(iconViewFolderIconImageCacheDidChange)];
+        if ([v respondsToSelector:@selector(updateImageAnimated:)]) [v updateImageAnimated:NO];
+    }
 }
 
 void OKThemesInit(NSMutableDictionary *features) {
@@ -133,11 +385,24 @@ void OKThemesInit(NSMutableDictionary *features) {
     tImages = [NSCache new];
     tImages.countLimit = 400;
     tCaches = [NSHashTable weakObjectsHashTable];
-    %init(Themes);
-    features[@"themes"] = @YES;
+    tImageViews = [NSHashTable weakObjectsHashTable];
+    tFolderCaches = [NSHashTable weakObjectsHashTable];
     tActive = TEnabled();
     tStamp = TStamp(tActive);
     tIndex = OKThemeIndex(tActive);
+    tExtrasPending = YES;
+    %init(Themes);
+    if (OKHasMethod(tLog, @"SBHCalendarApplicationIcon", @selector(generateIconImageWithInfo:), NO, NULL)
+        && OKHasMethod(tLog, @"SBHCalendarApplicationIcon", @selector(unmaskedIconImageWithInfo:), NO, NULL))
+        %init(ThemeCalendar);
+    if (OKHasMethod(tLog, @"SBHClockApplicationIconImageView", @selector(contentsImage), NO, "@")
+        && OKHasMethod(tLog, @"SBHClockApplicationIconImageView", @selector(squareContentsImage), NO, "@")
+        && OKHasMethod(tLog, @"SBHClockApplicationIconImageView", @selector(makeHoursHandImageWithMetrics:), YES, NULL)
+        && OKHasMethod(tLog, @"SBHClockApplicationIconImageView", @selector(makeMinutesHandImageWithMetrics:), YES, NULL)
+        && OKHasMethod(tLog, @"SBHClockApplicationIconImageView", @selector(makeSecondsHandImageWithMetrics:), YES, NULL)
+        && OKHasMethod(tLog, @"SBHClockApplicationIconImageView", @selector(makeDotImageWithOuterDiameter:innerDiameter:color:isSeconds:metrics:), YES, NULL))
+        %init(ThemeClock);
+    features[@"themes"] = @YES;
     int token;
     notify_register_dispatch(OK_NOTIFY_APPLY, &token, dispatch_get_main_queue(), ^(int t) { TApply(NO); });
     // A theme package was installed or removed: re-read the files.

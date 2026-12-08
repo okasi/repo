@@ -65,7 +65,7 @@
     {
      "class": "DepictionTableTextView",
      "title": "Version",
-     "text": "1.4.0"
+     "text": "1.4.1"
     },
     {
      "class": "DepictionTableTextView",
@@ -88,6 +88,15 @@
    "tabname": "Changelog",
    "class": "DepictionStackView",
    "views": [
+    {
+     "class": "DepictionSubheaderView",
+     "title": "1.4.1",
+     "useBoldText": true
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "- Themes look the way they're designed: every icon, including apps the theme doesn't cover, gets the theme's own icon shape (AppIconMask).\n- Themed Calendar (theme background and date colours) and Clock (theme face, hands in the theme's colours).\n- Settings icons are themed too (Bundles/com.apple.preferences-ui-framework), as are app icons that apps draw themselves.\n- Switching themes now redraws icons already on screen and inside folders."
+    },
     {
      "class": "DepictionSubheaderView",
      "title": "1.4.0",

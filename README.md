@@ -104,13 +104,20 @@ Long-press an App Store app → **Keep Running**. When you leave a kept app or l
 
 ### Themes
 
-Anemone itself is closed source and was never released for rootless jailbreaks, so OkasiKit includes its own engine that reads the same theme format. Themes live in `/var/jb/Library/Themes/<Name>.theme`; for each app, `IconBundles/<bundle id>-large.png` (or `<bundle id>.png`, with or without `@2x`/`@3x`) replaces its icon. Icons are cut to the system icon shape unless the theme's `Info.plist` sets `IB-MaskIcons` to false.
+Anemone itself is closed source and was never released for rootless jailbreaks, so OkasiKit includes its own engine that reads the same theme format. Themes live in `/var/jb/Library/Themes/<Name>.theme`; for each app, `IconBundles/<bundle id>-large.png` (or `<bundle id>.png`, with or without `@2x`/`@3x`) replaces its icon. Icons are cut to the theme's icon shape (or the system one) unless the theme's `Info.plist` sets `IB-MaskIcons` to false.
+
+Besides app icons, OkasiKit reads these parts of a theme:
+
+- `Bundles/com.apple.mobileicons.framework/AppIconMask@Nx~iphone.png`: the icon shape, used for every icon (also apps the theme has no icon for), the way Anemone's icon masks work;
+- the Calendar icon: `IconBundles/com.apple.mobilecal-large.png` as the background, with the weekday and date drawn in `CalendarIconDaySettings` / `CalendarIconDateSettings` colours from `Info.plist`;
+- the Clock icon: `ClockIconBackgroundSquare-large.png` as the face, with the system hands recoloured to match `Bundles/com.apple.mobiletimer/ClockIcon*Hand` (those images are sized for the Clock app's big face, not the icon);
+- `Bundles/<bundle id>/<image>`: any app's images loaded by name, which is how Settings' row icons are themed (`com.apple.preferences-ui-framework`, mapped from each row's identifier), plus app icons that apps draw themselves (Settings' app rows, share sheets).
 
 Turn on **Theme Icons** and then the themes you want. The theme turned on last goes first; when two themes have an icon for the same app, the first one wins. SpringBoard swaps the icons in place, without a respring: it drops its icon caches and reloads every icon (checked on iOS 16.7 with Solid Glass Dark, Clear Light, 194 and 59 icons). Installing or updating a theme package is picked up the next time a setting changes.
 
 OkasiKit `Provides: com.anemonetheming.anemone`, so theme packages that depend on Anemone install from Sileo.
 
-Not themed yet: icons drawn by other apps (Settings' list, Spotlight, notification banners), the live Clock and Calendar icons, and the non-icon parts of a theme (`Bundles/`, `UIImages/`, such as status bar glyphs).
+Not themed yet: Spotlight and notification banner icons, `UIImages/` (status bar glyphs), and folder backgrounds. Clock hand colours follow a theme change after a respring; everything else changes live.
 
 ### Notifications
 

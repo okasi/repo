@@ -23,6 +23,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include <notify.h>
 #import "../../Shared/OKContainersState.h"
+#import "../../Shared/OKThemes.h"
 
 static os_log_t gLog;
 static NSString *gFake;
@@ -70,6 +71,157 @@ static BOOL OKLayerPaused(CALayer *l) {
 %end
 %end
 
+// Themes inside apps (Anemone's Bundles/ folder and app icons): Settings'
+// page icons, and app icons that apps draw themselves (Settings' app list,
+// share sheets). Read on launch; open apps pick up a change when relaunched.
+static NSArray *gThemes;
+static NSSet *gThemeBundles;
+static NSDictionary *gThemeIcons;
+static NSCache *gThemeCache;
+static UIImage *gThemeMask;
+
+static void OKLoadThemes(void) {
+    gThemes = OKEnabledThemes(OKReadPrefs());
+    gThemeBundles = OKThemeBundleIDs(gThemes);
+    gThemeIcons = OKThemeIndex(gThemes);
+    gThemeCache = [NSCache new];
+    gThemeMask = nil;
+}
+
+static UIImage *OKThemeBundleImage(NSBundle *bundle, NSString *name) {
+    NSString *bid = bundle.bundleIdentifier;
+    if (!bid || !name.length || ![gThemeBundles containsObject:bid]) return nil;
+    NSString *key = [NSString stringWithFormat:@"%@/%@", bid, name];
+    id hit = [gThemeCache objectForKey:key];
+    if (hit) return hit == NSNull.null ? nil : hit;
+    BOOL pad = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad;
+    NSString *base = [name.stringByDeletingPathExtension stringByReplacingOccurrencesOfString:@"@2x" withString:@""];
+    base = [base stringByReplacingOccurrencesOfString:@"@3x" withString:@""];
+    NSString *path = OKThemeBundleFile(gThemes, bid, base, UIScreen.mainScreen.scale, pad);
+    UIImage *img = path ? [UIImage imageWithContentsOfFile:path] : nil;
+    [gThemeCache setObject:img ?: (id)NSNull.null forKey:key];
+    return img;
+}
+
+// An app's themed icon, drawn at the requested size in the theme's shape.
+static UIImage *OKThemeAppIcon(NSString *bid, CGFloat side, CGFloat scale) {
+    NSArray *e = bid ? gThemeIcons[bid] : nil;
+    if (!e || side <= 0) return nil;
+    NSString *key = [NSString stringWithFormat:@"icon/%@/%.0f/%.0f", bid, side, scale];
+    UIImage *hit = [gThemeCache objectForKey:key];
+    if (hit) return hit;
+    UIImage *src = [UIImage imageWithContentsOfFile:e[0]];
+    if (!src) return nil;
+    if (!gThemeMask) {
+        BOOL pad = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad;
+        NSString *m = OKThemeBundleFile(gThemes, @"com.apple.mobileicons.framework", @"AppIconMask", 3, pad);
+        gThemeMask = m ? [UIImage imageWithContentsOfFile:m] : nil;
+    }
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
+    fmt.scale = scale > 0 ? scale : UIScreen.mainScreen.scale;
+    fmt.opaque = NO;
+    BOOL mask = [e[1] boolValue];
+    UIImage *themeMask = gThemeMask;
+    UIImage *out = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side) format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *c) {
+        CGRect r = CGRectMake(0, 0, side, side);
+        if (mask && !themeMask) [[UIBezierPath bezierPathWithRoundedRect:r cornerRadius:side * 0.225] addClip];
+        [src drawInRect:r];
+        if (mask && themeMask) [themeMask drawInRect:r blendMode:kCGBlendModeDestinationIn alpha:1];
+    }];
+    [gThemeCache setObject:out forKey:key];
+    return out;
+}
+
+// Point size of UIKit's private icon formats.
+static CGFloat OKIconFormatSide(int format) {
+    switch (format) {
+        case 0: return 29;    // small (Settings)
+        case 1: return 40;    // Spotlight
+        case 2: return 60;    // Home Screen
+        case 5: return 40;
+        case 10: return 20;
+        case 12: return 60;
+        case 15: return 32;
+        default: return 29;
+    }
+}
+
+%group ThemeBundles
+%hook UIImage
++ (UIImage *)imageNamed:(NSString *)name inBundle:(NSBundle *)bundle compatibleWithTraitCollection:(UITraitCollection *)tc {
+    return OKThemeBundleImage(bundle ?: NSBundle.mainBundle, name) ?: %orig;
+}
++ (UIImage *)imageNamed:(NSString *)name {
+    return OKThemeBundleImage(NSBundle.mainBundle, name) ?: %orig;
+}
++ (UIImage *)_applicationIconImageForBundleIdentifier:(NSString *)bid format:(int)format scale:(CGFloat)scale {
+    return OKThemeAppIcon(bid, OKIconFormatSide(format), scale) ?: %orig;
+}
++ (UIImage *)_applicationIconImageForBundleIdentifier:(NSString *)bid format:(int)format {
+    return OKThemeAppIcon(bid, OKIconFormatSide(format), 0) ?: %orig;
+}
+%end
+%end
+
+// Settings' own rows: the theme's Bundles/com.apple.preferences-ui-framework
+// icon for each (named after the row, as in older iOS), or the app's themed
+// icon for app rows.
+@interface PSSpecifier : NSObject
+@property (nonatomic, copy) NSString *identifier;
+@end
+@interface PSTableCell : UITableViewCell
+- (PSSpecifier *)specifier;
+@end
+
+static NSString *OKSettingsIconName(NSString *ident, NSString *title) {
+    static NSDictionary *map;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        map = @{ @"AIRPLANE_MODE": @"AirplaneMode", @"WIFI": @"WiFi", @"MOBILE_DATA_SETTINGS_ID": @"CellularData",
+                 @"NOTIFICATIONS_ID": @"NotificationCenter", @"DO_NOT_DISTURB": @"DND", @"SCREEN_TIME": @"ScreenTime",
+                 @"DISPLAY": @"Display", @"HOME_SCREEN": @"HomeScreen", @"ACCESSIBILITY": @"Accessibility", @"SIRI": @"Siri",
+                 @"EMERGENCY_SOS": @"SOS", @"EXPOSURE_NOTIFICATION": @"ExposureNotification", @"BATTERY_USAGE": @"BatteryUsage",
+                 @"STORE": @"AppStore", @"PASSWORDS": @"Passwords", @"CONTACTS": @"Contacts", @"CALENDAR": @"Calendar",
+                 @"NOTES": @"Notes", @"REMINDERS": @"Reminders", @"VOICE_MEMOS": @"VoiceMemos", @"MESSAGES": @"Messages",
+                 @"FACETIME": @"FaceTime", @"SAFARI": @"Safari", @"WEATHER": @"Weather", @"TRANSLATE": @"Translate",
+                 @"MAPS": @"Maps", @"COMPASS": @"Compass", @"MEASURE": @"Measure", @"HEALTH": @"Health", @"CAMERA": @"Camera",
+                 @"GAMECENTER": @"GameCenter", @"MUSIC": @"Music", @"TV": @"TVApp", @"BOOKS": @"Books", @"PODCASTS": @"Podcasts",
+                 @"STOCKS": @"Stocks", @"SHORTCUTS": @"Shortcuts", @"MAIL": @"Mail", @"PASSBOOK": @"Wallet", @"WALLET": @"Wallet",
+                 @"FILES": @"Files", @"PERSONAL_HOTSPOT": @"PersonalHotspot", @"INTERNET_TETHERING": @"PersonalHotspot",
+                 @"NEWS": @"News", @"FITNESS": @"com.apple.Fitness", @"HOME": @"com.apple.Home", @"CALCULATOR": @"com.apple.calculator",
+                 @"CARRIER": @"Carrier", @"CARRIER_SETTINGS": @"CarrierSettings", @"LOCATION_SERVICES": @"Privacy" };
+    });
+    if ([ident isEqualToString:@"PASSCODE"]) return [title containsString:@"Face"] ? @"FaceID" : @"TouchID";
+    return map[ident] ?: ident;
+}
+
+static UIImage *OKThemeSettingsIcon(PSSpecifier *spec, UIImage *orig) {
+    NSString *ident = spec.identifier;
+    if (!ident.length) return nil;
+    CGSize size = orig.size.width > 0 ? orig.size : CGSizeMake(29, 29);
+    if ([ident containsString:@"."] && gThemeIcons[ident])   // an app's row
+        return OKThemeAppIcon(ident, size.width, orig.scale);
+    NSString *title = [spec respondsToSelector:@selector(name)] ? [spec valueForKey:@"name"] : nil;
+    NSBundle *pui = [NSBundle bundleWithIdentifier:@"com.apple.preferences-ui-framework"];
+    UIImage *img = pui ? OKThemeBundleImage(pui, OKSettingsIconName(ident, title)) : nil;
+    if (!img) return nil;
+    if (CGSizeEqualToSize(img.size, size)) return img;
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
+    fmt.opaque = NO;
+    return [[[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *c) {
+        [img drawInRect:(CGRect){ CGPointZero, size }];
+    }];
+}
+
+%group ThemeSettings
+%hook PSTableCell
+- (void)setIcon:(UIImage *)icon {
+    UIImage *t = icon ? OKThemeSettingsIcon([self specifier], icon) : nil;
+    %orig(t ?: icon);
+}
+%end
+%end
+
 static void OKContainerHome(NSDictionary *prefs) {
     if (!OKBool(prefs, @"containersEnabled")) return;
     NSString *bid = [NSBundle mainBundle].bundleIdentifier;
@@ -106,6 +258,14 @@ static void OKVersion(NSDictionary *prefs) {
         int token;
         notify_register_dispatch(OK_NOTIFY_APPLY, &token, dispatch_get_main_queue(), ^(int t) { OKLoadSpeed(); });
         %init(AppSpeed);
+        OKLoadThemes();
+        if (gThemes.count) {
+            %init(ThemeBundles);
+            if ([[NSBundle mainBundle].bundleIdentifier isEqualToString:@"com.apple.Preferences"]
+                && [NSClassFromString(@"PSTableCell") instancesRespondToSelector:@selector(setIcon:)]
+                && [NSClassFromString(@"PSTableCell") instancesRespondToSelector:@selector(specifier)])
+                %init(ThemeSettings);
+        }
     }
 
     NSString *exe = [NSBundle mainBundle].executablePath;

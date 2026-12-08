@@ -1,6 +1,7 @@
 // Anemone-style themes: /var/jb/Library/Themes/<Name>.theme/IconBundles/<bundle id>[-large][@2x|@3x].png
 #pragma once
 #import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
 
 #define OK_THEMES_DIR @"/var/jb/Library/Themes"
 
@@ -51,4 +52,55 @@ static inline NSDictionary<NSString *, NSArray *> *OKThemeIndex(NSArray<NSString
         }];
     }
     return idx;
+}
+
+// A theme's Anemone "Info.plist" (calendar text colours and so on).
+static inline NSDictionary *OKThemeInfo(NSString *name) {
+    return [NSDictionary dictionaryWithContentsOfFile:[OKThemePath(name) stringByAppendingPathComponent:@"Info.plist"]] ?: @{};
+}
+
+// Bundles/<bundle id>/<name>[@Nx][~iphone|~ipad].png in the first enabled theme
+// that has it, preferring the screen's scale and this device's idiom.
+static inline NSString *OKThemeBundleFile(NSArray<NSString *> *enabled, NSString *bundleID, NSString *name, CGFloat scale, BOOL pad) {
+    if (!bundleID.length || !name.length) return nil;
+    NSString *idiom = pad ? @"~ipad" : @"~iphone";
+    int s = (int)MAX(1, MIN(3, round(scale)));
+    NSMutableArray *cands = [NSMutableArray array];
+    for (int k = s; k <= 3; k++) {
+        NSString *sfx = k == 1 ? @"" : [NSString stringWithFormat:@"@%dx", k];
+        [cands addObject:[NSString stringWithFormat:@"%@%@%@.png", name, sfx, idiom]];
+        [cands addObject:[NSString stringWithFormat:@"%@%@.png", name, sfx]];
+    }
+    for (int k = s - 1; k >= 1; k--) {
+        NSString *sfx = k == 1 ? @"" : [NSString stringWithFormat:@"@%dx", k];
+        [cands addObject:[NSString stringWithFormat:@"%@%@%@.png", name, sfx, idiom]];
+        [cands addObject:[NSString stringWithFormat:@"%@%@.png", name, sfx]];
+    }
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *t in enabled) {
+        NSString *dir = [[OKThemePath(t) stringByAppendingPathComponent:@"Bundles"] stringByAppendingPathComponent:bundleID];
+        BOOL isDir = NO;
+        if (![fm fileExistsAtPath:dir isDirectory:&isDir] || !isDir) continue;
+        for (NSString *c in cands) {
+            NSString *p = [dir stringByAppendingPathComponent:c];
+            if ([fm fileExistsAtPath:p]) return p;
+        }
+    }
+    return nil;
+}
+
+// Bundle ids that the enabled themes have Bundles/ folders for.
+static inline NSSet<NSString *> *OKThemeBundleIDs(NSArray<NSString *> *enabled) {
+    NSMutableSet *ids = [NSMutableSet set];
+    for (NSString *t in enabled)
+        [ids addObjectsFromArray:[[NSFileManager defaultManager] contentsOfDirectoryAtPath:[OKThemePath(t) stringByAppendingPathComponent:@"Bundles"] error:nil] ?: @[]];
+    [ids removeObject:@".DS_Store"];
+    return ids;
+}
+
+// The enabled themes, if theming is on.
+static inline NSArray<NSString *> *OKEnabledThemes(NSDictionary *prefs) {
+    id on = prefs[@"themingEnabled"];
+    if (![on respondsToSelector:@selector(boolValue)] || ![on boolValue]) return @[];
+    return [prefs[@"themes"] isKindOfClass:NSArray.class] ? prefs[@"themes"] : @[];
 }
