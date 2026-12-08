@@ -38,7 +38,7 @@ static NSDictionary<NSString *, OKSection *> *OKSections(void) {
             @"keeprunning": [OKSection title:@"Keep Running" subtitle:@"Apps that never suspend" symbol:@"infinity" color:0x4FE3D0 color2:0x0FA3B1 plist:@"KeepRunning"
                                        blurb:@"Chosen apps stay alive in the background, even with the phone locked."],
             @"animations": [OKSection title:@"Animations" subtitle:@"Speed · TV lock · pop-outs" symbol:@"wand.and.stars" color:0xFF8AD8 color2:0xC23BD4 plist:@"Animations"
-                                      blurb:@"Snappier SpringBoard, an old-TV lock, and iOS 18 button pop-outs."],
+                                      blurb:@"Snappier SpringBoard, an old-TV lock, and iOS 26 button pop-outs."],
             @"lockscreen": [OKSection title:@"Lock Screen" subtitle:@"Wake to the Home Screen" symbol:@"lock.open.fill" color:0x9AA5FF color2:0x5865F2 plist:@"LockScreen"
                                       blurb:@"Skip the Lock Screen: wake straight to the Home Screen."],
             @"themes": [OKSection title:@"Themes" subtitle:@"Anemone-style icon themes" symbol:@"paintbrush.fill" color:0xFFB36B color2:0xE0457B plist:@"Themes"

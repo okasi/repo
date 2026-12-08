@@ -76,7 +76,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>TV Lock plays an old-TV switch-off when the screen locks. Button Pop-Outs show a small pill at the edge of the screen next to the button you press, like iOS 18.</string>
+			<string>TV Lock plays an old-TV switch-off when the screen locks. Button Pop-Outs push a black bulge out of the screen edge next to the button you press, like iOS 26.</string>
 			<key>label</key>
 			<string>Effects</string>
 		</dict>
