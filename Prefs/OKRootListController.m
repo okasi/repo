@@ -158,7 +158,7 @@ static NSString *OKBytes(unsigned long long b) {
     if ([sid isEqual:@"themes"]) {
         NSArray *t = [p[@"themes"] isKindOfClass:NSArray.class] ? p[@"themes"] : @[];
         if (!OKBool(p, @"themingEnabled") || !t.count) return @"Off";
-        return t.count == 1 ? t[0] : [NSString stringWithFormat:@"%lu Themes", (unsigned long)t.count];
+        return t[0];
     }
     if ([sid isEqual:@"notifications"]) return OKBool(p, @"bannerTint") ? @"Tinted" : @"Off";
     if ([sid isEqual:@"controlcenter"]) return OKBool(p, @"ccWifiOff") || OKBool(p, @"ccBluetoothOff") ? @"On" : @"Off";
@@ -431,13 +431,14 @@ static NSString *OKBytes(unsigned long long b) {
     notify_post(OK_NOTIFY_APPLY);
 }
 
-// Themes page: every installed theme, enabled ones first in priority order.
+// Themes page: every installed theme, the chosen one first.
 - (NSArray *)themeRows {
     NSDictionary *p = OKReadPrefs();
     NSArray *on = [p[@"themes"] isKindOfClass:NSArray.class] ? p[@"themes"] : @[];
+    if (on.count > 1) on = @[ on[0] ];
     NSArray *installed = OKInstalledThemes();
     PSSpecifier *g = [PSSpecifier groupSpecifierWithName:@"Installed Themes"];
-    [g setProperty:installed.count ? @"Turning a theme on puts it first. Turn others off and on again to change the order."
+    [g setProperty:installed.count ? @"One theme at a time: turning one on turns the others off."
                                    : @"No themes installed. Get one from Sileo (Recommended → Solid Glass), then come back here." forKey:@"footerText"];
     NSMutableArray *rows = [NSMutableArray arrayWithObject:g];
     NSMutableArray *order = [NSMutableArray array];
@@ -470,17 +471,14 @@ static NSString *OKBytes(unsigned long long b) {
 
 - (id)theme:(PSSpecifier *)s {
     NSArray *on = OKReadPrefs()[@"themes"];
-    return @([on isKindOfClass:NSArray.class] && [on containsObject:[s propertyForKey:@"okTheme"]]);
+    return @([on isKindOfClass:NSArray.class] && on.count && [on[0] isEqual:[s propertyForKey:@"okTheme"]]);
 }
 
 - (void)setTheme:(id)value specifier:(PSSpecifier *)s {
-    NSArray *cur = OKReadPrefs()[@"themes"];
-    NSMutableArray *on = [([cur isKindOfClass:NSArray.class] ? cur : @[]) mutableCopy];
     NSString *name = [s propertyForKey:@"okTheme"];
-    [on removeObject:name];
-    if ([value boolValue]) [on insertObject:name atIndex:0];
-    OKWriteSetting(@"themes", on);
+    OKWriteSetting(@"themes", [value boolValue] ? @[ name ] : @[]);
     notify_post(OK_NOTIFY_APPLY);
+    [self reloadSpecifiers];   // the other themes' switches turn off
 }
 
 // Battery page: live numbers from okctl.

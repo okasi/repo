@@ -102,5 +102,7 @@ static inline NSSet<NSString *> *OKThemeBundleIDs(NSArray<NSString *> *enabled) 
 static inline NSArray<NSString *> *OKEnabledThemes(NSDictionary *prefs) {
     id on = prefs[@"themingEnabled"];
     if (![on respondsToSelector:@selector(boolValue)] || ![on boolValue]) return @[];
-    return [prefs[@"themes"] isKindOfClass:NSArray.class] ? prefs[@"themes"] : @[];
+    // One theme at a time: older settings may list several, the first one wins.
+    NSArray *t = [prefs[@"themes"] isKindOfClass:NSArray.class] ? prefs[@"themes"] : @[];
+    return t.count > 1 ? @[ t[0] ] : t;
 }

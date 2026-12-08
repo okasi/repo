@@ -12,7 +12,7 @@ One rootless jailbreak package, one Settings pane:
 | Containers | Several separate copies of an app's data, switched from its icon menu | inspired by Crane (independent implementation) |
 | Keep Running | Chosen apps never suspend, even with the phone locked | own implementation of the idea behind Immortalizer |
 | Animations | Faster SpringBoard and in-app animations, skip the unlock icon fly-in, calm editing jiggle, old-TV lock animation, iOS 18-style button pop-outs | own implementations of the ideas behind Speedster, TVLock and PopOutButtons |
-| Themes | Anemone / SnowBoard icon themes (IconBundles) on the Home Screen, dock, folders, App Library and app switcher, applied live; several themes at once in priority order | own Anemone-compatible engine (Anemone itself is closed source and rootful-only) |
+| Themes | Anemone / SnowBoard icon themes (IconBundles) on the Home Screen, dock, folders, App Library and app switcher, applied live; one theme at a time | own Anemone-compatible engine (Anemone itself is closed source and rootful-only) |
 | Notifications | Banners and Lock Screen notifications tinted with their app's icon colour | own implementation of the idea behind Velvet |
 | Control Center | Wi-Fi / Bluetooth buttons turn the radio fully off instead of "until tomorrow" | own implementation of the idea behind RealCC |
 | Battery | Pause charging at a chosen level | own implementation of the idea behind ChargeLimiter |
@@ -110,10 +110,10 @@ Besides app icons, OkasiKit reads these parts of a theme:
 
 - `Bundles/com.apple.mobileicons.framework/AppIconMask@Nx~iphone.png`: the icon shape, used for every icon (also apps the theme has no icon for), the way Anemone's icon masks work;
 - the Calendar icon: `IconBundles/com.apple.mobilecal-large.png` as the background, with the weekday and date drawn in `CalendarIconDaySettings` / `CalendarIconDateSettings` colours from `Info.plist`;
-- the Clock icon: `ClockIconBackgroundSquare-large.png` as the face, with the system hands recoloured to match `Bundles/com.apple.mobiletimer/ClockIcon*Hand` (those images are sized for the Clock app's big face, not the icon);
+- the Clock icon: `ClockIconBackgroundSquare-large.png` as the face, with the system hands recoloured to match `Bundles/com.apple.mobiletimer/ClockIcon*Hand` (those images are sized for the Clock app's big face, not the icon). The still image SpringBoard uses outside the Home Screen (App Library, folders, app switcher, app launch and close) is drawn from the same face with the current time;
 - `Bundles/<bundle id>/<image>`: any app's images loaded by name, which is how Settings' row icons are themed (`com.apple.preferences-ui-framework`, mapped from each row's identifier), plus app icons that apps draw themselves (Settings' app rows, share sheets).
 
-Turn on **Theme Icons** and then the themes you want. The theme turned on last goes first; when two themes have an icon for the same app, the first one wins. SpringBoard swaps the icons in place, without a respring: it drops its icon caches and reloads every icon (checked on iOS 16.7 with Solid Glass Dark, Clear Light, 194 and 59 icons). Installing or updating a theme package is picked up the next time a setting changes.
+Turn on **Theme Icons** and choose a theme; one theme is on at a time. SpringBoard swaps the icons in place, without a respring: it drops its icon caches and reloads every icon (checked on iOS 16.7 with Solid Glass Dark, Clear Light, 194 and 59 icons). Installing or updating a theme package is picked up the next time a setting changes.
 
 OkasiKit `Provides: com.anemonetheming.anemone`, so theme packages that depend on Anemone install from Sileo.
 

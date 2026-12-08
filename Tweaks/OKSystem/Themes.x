@@ -9,7 +9,7 @@
 //    CalendarIconDaySettings / CalendarIconDateSettings colours;
 //  - the Clock icon gets the theme's ClockIconBackgroundSquare face and hands
 //    coloured like the theme's ClockIcon*Hand images.
-// Several themes can be on at once; the first one listed wins. Changes apply
+// One theme is on at a time (the first listed, for older settings). Changes apply
 // live: SpringBoard's icon caches are purged and every icon reloads.
 #import <UIKit/UIKit.h>
 #import <os/log.h>
@@ -38,7 +38,7 @@ typedef struct { CGSize size; CGFloat scale; CGFloat continuousCornerRadius; } O
 
 static os_log_t tLog;
 static NSDictionary<NSString *, NSArray *> *tIndex;   // bundle id -> @[path, @(mask)]
-static NSArray *tActive;                              // enabled theme names, in priority order
+static NSArray *tActive;                              // the enabled theme (a one-element array)
 static NSCache *tImages;
 static NSHashTable *tCaches;
 static NSHashTable *tImageViews;
@@ -224,6 +224,47 @@ static UIImage *TTint(UIImage *img, UIColor *color) {
     }];
 }
 
+// The Clock icon's still image (App Library, folders, app switcher, opening
+// and closing apps): the theme's face with hands at the current time, drawn
+// like the live icon's.
+static UIImage *TClockStill(OKIconImageInfo info) {
+    CGSize size;
+    UIGraphicsImageRenderer *r = TRenderer(info, &size);
+    UIColor *avg = TAverageColor(tClockFace);
+    CGFloat lum = 1;
+    if (avg) { CGFloat rr, gg, bb, aa; [avg getRed:&rr green:&gg blue:&bb alpha:&aa]; lum = 0.299 * rr + 0.587 * gg + 0.114 * bb; }
+    UIColor *hands = tHandColor ?: (lum > 0.5 ? UIColor.blackColor : UIColor.whiteColor);
+    UIColor *secs = tSecondsColor ?: [UIColor colorWithRed:1 green:0.58 blue:0 alpha:1];
+    NSDateComponents *c = [[NSCalendar currentCalendar] components:NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond fromDate:[NSDate date]];
+    double minute = c.minute + c.second / 60.0, hour = (c.hour % 12) + minute / 60.0;
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGFloat w = size.width, k = w / 60.0;
+        CGPoint m = CGPointMake(w / 2, size.height / 2);
+        [tClockFace drawInRect:(CGRect){ CGPointZero, size }];
+        void (^hand)(double, CGFloat, CGFloat, CGFloat, UIColor *) = ^(double turns, CGFloat len, CGFloat tail, CGFloat width, UIColor *col) {
+            double a = turns * 2 * M_PI;
+            UIBezierPath *p = [UIBezierPath bezierPath];
+            [p moveToPoint:CGPointMake(m.x - sin(a) * tail, m.y + cos(a) * tail)];
+            [p addLineToPoint:CGPointMake(m.x + sin(a) * len, m.y - cos(a) * len)];
+            p.lineWidth = width;
+            p.lineCapStyle = kCGLineCapRound;
+            [col setStroke];
+            [p stroke];
+        };
+        hand(hour / 12, 13.5 * k, 0, 2.6 * k, hands);
+        hand(minute / 60, 21 * k, 0, 2.6 * k, hands);
+        [hands setFill];
+        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(m.x - 2 * k, m.y - 2 * k, 4 * k, 4 * k)] fill];
+        hand(c.second / 60.0, 23 * k, 5 * k, 0.9 * k, secs);
+        [secs setFill];
+        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(m.x - 1.3 * k, m.y - 1.3 * k, 2.6 * k, 2.6 * k)] fill];
+    }];
+}
+
+static BOOL TIsClock(SBIcon *icon) {
+    return tClockFace && [icon respondsToSelector:@selector(applicationBundleID)] && [[icon applicationBundleID] isEqualToString:@"com.apple.mobiletimer"];
+}
+
 static UIImage *TCalendarBackground(void) {
     NSArray *e = tIndex[@"com.apple.mobilecal"];
     return e ? TLoad(e[0]) : nil;
@@ -235,6 +276,7 @@ static UIImage *TCalendarBackground(void) {
 %hook SBLeafIcon
 - (UIImage *)generateIconImageWithInfo:(OKIconImageInfo)info {
     TEnsureExtras();
+    if (TIsClock((SBIcon *)self)) return TShape(object_getClass(self), TClockStill(info), info);
     BOOL mask = YES;
     UIImage *t = TThemed((SBIcon *)self, &mask);
     if (t) return mask ? TShape(object_getClass(self), TRender(t, info), info) : TRender(t, info);
@@ -245,6 +287,8 @@ static UIImage *TCalendarBackground(void) {
     return %orig;
 }
 - (UIImage *)unmaskedIconImageWithInfo:(OKIconImageInfo)info {
+    TEnsureExtras();
+    if (TIsClock((SBIcon *)self)) return TClockStill(info);
     UIImage *t = TThemed((SBIcon *)self, NULL);
     return t ? TRender(t, info) : %orig;
 }
@@ -303,6 +347,7 @@ static UIImage *TCalendarBackground(void) {
     return TShape(NSClassFromString(@"SBHClockApplicationIcon"), TRender(tClockFace, info), info);
 }
 - (UIImage *)squareContentsImage {
+    TEnsureExtras();
     UIImage *o = %orig;
     if (!tClockFace || !o) return o;
     return TRender(tClockFace, (OKIconImageInfo){ o.size, o.scale, 0 });
