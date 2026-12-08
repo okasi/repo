@@ -114,7 +114,7 @@ Besides app icons, OkasiKit reads these parts of a theme:
 - the Clock icon: `ClockIconBackgroundSquare-large.png` as the face, with the system hands recoloured to match `Bundles/com.apple.mobiletimer/ClockIcon*Hand` (those images are sized for the Clock app's big face, not the icon). The still image SpringBoard uses outside the Home Screen (App Library, folders, app switcher, app launch and close) is drawn from the same face with the current time;
 - `Bundles/<bundle id>/<image>`: any app's images loaded by name, which is how Settings' row icons are themed (`com.apple.preferences-ui-framework`, mapped from each row's identifier), plus app icons that apps draw themselves (Settings' app rows, share sheets).
 
-Turn on **Theme Icons** and choose a theme; one theme is on at a time. SpringBoard swaps the icons in place, without a respring: it drops its icon caches and reloads every icon (checked on iOS 16.7 with Solid Glass Dark, Clear Light, 194 and 59 icons). Installing or updating a theme package is picked up the next time a setting changes.
+Pick a theme from the **Icon Theme** list (a checkmark shows the one in use; only one theme can be used at a time), or **Default Icons** for no theme. SpringBoard swaps the icons in place, without a respring: it drops its icon caches and reloads every icon (checked on iOS 16.7 with Solid Glass Dark, Clear Light, 194 and 59 icons). Installing or updating a theme package is picked up the next time a setting changes.
 
 OkasiKit `Provides: com.anemonetheming.anemone`, so theme packages that depend on Anemone install from Sileo.
 

@@ -3,26 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>items</key>
-	<array>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>Uses Anemone and SnowBoard themes: install a theme package from Sileo (Solid Glass, for example) and choose it below. Icons change on the Home Screen, dock, folders, App Library, app switcher and in Settings, right away.</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<false/>
-			<key>defaults</key>
-			<string>com.okasi.okasikit</string>
-			<key>key</key>
-			<string>themingEnabled</string>
-			<key>label</key>
-			<string>Theme Icons</string>
-		</dict>
-	</array>
+	<array/>
 	<key>title</key>
 	<string>Themes</string>
 </dict>

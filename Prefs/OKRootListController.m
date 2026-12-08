@@ -1,3 +1,4 @@
+#import <objc/message.h>
 // Settings → OkasiKit: the hero header, one row per area of the kit (each
 // with its own page), and AntiDarkSword's pane folded in as "Security".
 #import "OKUI.h"
@@ -64,6 +65,21 @@ static NSArray<NSArray<NSString *> *> *OKSectionGroups(void) {
               @[ @"animations", @"themes", @"lockscreen", @"notifications", @"controlcenter" ],
               @[ @"battery", @"performance", @"cleanup" ],
               @[ @"extras" ] ];
+}
+
+// The theme in use, or @"" for Apple's icons.
+static NSString *OKActiveTheme(void) {
+    NSArray *t = OKEnabledThemes(OKReadPrefs());
+    return t.count && [OKInstalledThemes() containsObject:t[0]] ? t[0] : @"";
+}
+
+// A blue checkmark on the chosen row, drawn as the accessory view so the
+// cell's own refreshes can't clear it.
+static void OKSetChecked(UITableViewCell *c, BOOL on) {
+    if (!on) { c.accessoryView = nil; return; }
+    UIImageView *v = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"checkmark" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightSemibold]]];
+    v.tintColor = UIColor.systemBlueColor;
+    c.accessoryView = v;
 }
 
 static NSString *OKBytes(unsigned long long b) {
@@ -438,53 +454,75 @@ static NSString *OKBytes(unsigned long long b) {
 }
 
 // Themes page: every installed theme, the chosen one first.
+// Themes page: a pick-one list, like Settings' own choice lists. "Default
+// Icons" means no theme; tapping a theme makes it the only one in use.
+static UIImage *OKRowIcon(UIImage *src, UIColor *fill, NSString *symbol) {
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(29, 29)];
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *c) {
+        [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 29, 29) cornerRadius:6.5] addClip];
+        if (src) { [src drawInRect:CGRectMake(0, 0, 29, 29)]; return; }
+        [fill setFill]; UIRectFill(CGRectMake(0, 0, 29, 29));
+        UIImage *g = [[UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightSemibold]]
+                      imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+        [g drawInRect:CGRectMake((29 - g.size.width) / 2, (29 - g.size.height) / 2, g.size.width, g.size.height)];
+    }];
+}
+
 - (NSArray *)themeRows {
-    NSDictionary *p = OKReadPrefs();
-    NSArray *on = [p[@"themes"] isKindOfClass:NSArray.class] ? p[@"themes"] : @[];
-    if (on.count > 1) on = @[ on[0] ];
     NSArray *installed = OKInstalledThemes();
-    PSSpecifier *g = [PSSpecifier groupSpecifierWithName:@"Installed Themes"];
-    [g setProperty:installed.count ? @"One theme at a time: turning one on turns the others off."
-                                   : @"No themes installed. Get one from Sileo (Recommended → Solid Glass), then come back here." forKey:@"footerText"];
+    PSSpecifier *g = [PSSpecifier groupSpecifierWithName:@"Icon Theme"];
+    [g setProperty:installed.count
+        ? @"Choose one. Only one theme can be used at a time; picking another replaces it. Icons change right away on the Home Screen, dock, folders, App Library, app switcher and in Settings."
+        : @"No themes installed yet. Install an Anemone or SnowBoard theme from Sileo (Recommended → Solid Glass, for example), then choose it here." forKey:@"footerText"];
     NSMutableArray *rows = [NSMutableArray arrayWithObject:g];
-    NSMutableArray *order = [NSMutableArray array];
-    for (NSString *t in on) if ([installed containsObject:t]) [order addObject:t];
-    for (NSString *t in installed) if (![order containsObject:t]) [order addObject:t];
-    BOOL master = OKBool(p, @"themingEnabled");
-    for (NSString *name in order) {
-        PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:name target:self set:@selector(setTheme:specifier:) get:@selector(theme:) detail:nil cell:PSSwitchCell edit:nil];
+    NSMutableArray *names = [NSMutableArray arrayWithObject:@""];
+    [names addObjectsFromArray:installed];
+    for (NSString *name in names) {
+        PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:name.length ? name : @"Default Icons" target:self set:nil get:nil detail:nil cell:PSStaticTextCell edit:nil];
+        [s setProperty:@YES forKey:@"enabled"];
         [s setProperty:name forKey:@"okTheme"];
-        [s setProperty:@(master) forKey:@"enabled"];
-        UIImage *icon = [UIImage imageWithContentsOfFile:[OKThemePath(name) stringByAppendingPathComponent:@"icon.png"]];
-        if (!icon) {
-            NSDictionary *icons = OKThemeIcons(name);
-            NSString *any = icons[@"com.apple.Preferences"] ?: icons.allValues.firstObject;
-            if (any) icon = [UIImage imageWithContentsOfFile:any];
+        UIImage *icon = nil;
+        if (name.length) {
+            icon = [UIImage imageWithContentsOfFile:[OKThemePath(name) stringByAppendingPathComponent:@"icon.png"]];
+            if (!icon) {
+                NSDictionary *icons = OKThemeIcons(name);
+                NSString *any = icons[@"com.apple.Preferences"] ?: icons.allValues.firstObject;
+                if (any) icon = [UIImage imageWithContentsOfFile:any];
+            }
         }
-        if (icon) {
-            UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(29, 29)];
-            UIImage *src = icon;
-            icon = [r imageWithActions:^(UIGraphicsImageRendererContext *c) {
-                [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 29, 29) cornerRadius:6.5] addClip];
-                [src drawInRect:CGRectMake(0, 0, 29, 29)];
-            }];
-            [s setProperty:icon forKey:@"iconImage"];
-        }
+        [s setProperty:OKRowIcon(icon, UIColor.systemGrayColor, name.length ? @"paintbrush.fill" : @"app") forKey:@"iconImage"];
         [rows addObject:s];
     }
     return rows;
 }
 
-- (id)theme:(PSSpecifier *)s {
-    NSArray *on = OKReadPrefs()[@"themes"];
-    return @([on isKindOfClass:NSArray.class] && on.count && [on[0] isEqual:[s propertyForKey:@"okTheme"]]);
+- (void)chooseTheme:(NSString *)name {
+    BOOL on = name.length > 0;
+    OKWriteSetting(@"themes", on ? @[ name ] : @[]);
+    OKWriteSetting(@"themingEnabled", @(on));
+    CFPreferencesSetValue(CFSTR("themingEnabled"), (__bridge CFPropertyListRef)@(on), (__bridge CFStringRef)OK_DOMAIN, CFSTR("mobile"), kCFPreferencesAnyHost);
+    CFPreferencesSetValue(CFSTR("themes"), (__bridge CFPropertyListRef)(on ? @[ name ] : @[]), (__bridge CFStringRef)OK_DOMAIN, CFSTR("mobile"), kCFPreferencesAnyHost);
+    CFPreferencesSynchronize((__bridge CFStringRef)OK_DOMAIN, CFSTR("mobile"), kCFPreferencesAnyHost);
+    notify_post(OK_NOTIFY_APPLY);
+    UITableView *tv = OKTable(self);
+    for (UITableViewCell *c in tv.visibleCells) {
+        PSSpecifier *sp = [c respondsToSelector:@selector(specifier)] ? [(id)c specifier] : nil;
+        NSString *t = [sp propertyForKey:@"okTheme"];
+        if (t) OKSetChecked(c, [t isEqual:name]);
+    }
 }
 
-- (void)setTheme:(id)value specifier:(PSSpecifier *)s {
-    NSString *name = [s propertyForKey:@"okTheme"];
-    OKWriteSetting(@"themes", [value boolValue] ? @[ name ] : @[]);
-    notify_post(OK_NOTIFY_APPLY);
-    [self reloadSpecifiers];   // the other themes' switches turn off
+- (void)tableView:(UITableView *)tv willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)ip {
+    if ([PSListController instancesRespondToSelector:_cmd]) [super tableView:tv willDisplayCell:cell forRowAtIndexPath:ip];
+    NSString *t = [[self specifierAtIndexPath:ip] propertyForKey:@"okTheme"];
+    if (t) OKSetChecked(cell, [t isEqual:OKActiveTheme()]);
+}
+
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    NSString *t = [[self specifierAtIndexPath:ip] propertyForKey:@"okTheme"];
+    if (!t) { [super tableView:tv didSelectRowAtIndexPath:ip]; return; }
+    [tv deselectRowAtIndexPath:ip animated:YES];
+    if (![t isEqual:OKActiveTheme()]) [self chooseTheme:t];
 }
 
 // Battery page: live numbers from okctl.
