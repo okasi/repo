@@ -166,6 +166,40 @@ static inline UIImage *OKDarkIcon(UIImage *src, float minBackground) {
     [tc getRed:&tr green:&tg blue:&tb alpha:&aa];
     OKRGB tint = { tr, tg, tb };
 
+    // How much of each pixel the logo covers, from "colour to alpha" against
+    // the background (light-background icons only).
+    float *covMap = NULL;
+    uint8_t *orig = NULL;   // untouched pixels, as the loop below writes in place
+    if (!busy && lightBg) {
+        covMap = calloc(W * H, sizeof(float));
+        orig = malloc(W * H * 4);
+        memcpy(orig, px, W * H * 4);
+        for (size_t y = 0; y < H; y++) for (size_t x = 0; x < W; x++) {
+            uint8_t *p = px + (y * W + x) * 4;
+            if (p[3] == 0) continue;
+            float a = p[3] / 255.f;
+            float cr[3] = { p[0] / 255.f / a, p[1] / 255.f / a, p[2] / 255.f / a };
+            OKRGB bgc = bgAt(x, y);
+            OKRGB cc = { cr[0], cr[1], cr[2] };
+            float br[3] = { bgc.r, bgc.g, bgc.b }, cov = 0;
+            BOOL neutral = OKSat(cc) < 0.2f;
+            // Grey a touch lighter than the white is highlight or outline
+            // shading on the background, not part of the logo.
+            if (neutral && OKLum(cc) >= OKLum(bgc) - 0.01f) continue;
+            for (int k = 0; k < 3; k++) {
+                float d = cr[k] - br[k];
+                cov = fmaxf(cov, d < 0 ? (br[k] > 0.001f ? -d / br[k] : 0) : (br[k] < 0.999f ? d / (1 - br[k]) : 0));
+            }
+            // Coloured logos: solid inside. Grey/black ones: the exact
+            // coverage, so their edges blend instead of stair-stepping.
+            if (!neutral) cov = fmaxf(cov, OKSmooth(tol * 0.85f, tol * 0.85f + 0.2f, OKDist(cc, bgc)));
+            covMap[y * W + x] = fminf(1, cov);
+        }
+    }
+    // Faint pixels away from the logo are soft shadows or texture on the
+    // white, not anti-aliasing; keep them as plate so they don't glow.
+    int edgeR = MAX(1, (int)lroundf(W / 110.f));
+
     const OKRGB plateTop = { 0x2a / 255.f, 0x2a / 255.f, 0x2b / 255.f }, plateBottom = { 0x12 / 255.f, 0x12 / 255.f, 0x12 / 255.f };
     for (size_t y = 0; y < H; y++) {
         OKRGB plate = OKMix(plateTop, plateBottom, (float)y / (H - 1));
@@ -184,21 +218,86 @@ static inline UIImage *OKDarkIcon(UIImage *src, float minBackground) {
             } else if (busy) {
                 out = OKMix(plate, c, 0.62f);   // dim it towards the plate
             } else {
-                float fg = OKSmooth(tol * 0.85f, tol * 0.85f + 0.2f, OKDist(c, bgAt(x, y)));
+                OKRGB bgc = bgAt(x, y);
+                float fg = OKSmooth(tol * 0.85f, tol * 0.85f + 0.2f, OKDist(c, bgc));
                 OKRGB g = c;
-                float l = OKLum(c), s = OKSat(c);
                 if (lightBg) {
-                    if (s < 0.2f && l < 0.35f) { float v = 1 - l * 0.6f; g = (OKRGB){ v, v, v }; }   // dark text → light
-                } else if (s < 0.25f) {
+                    // Edge pixels are the logo blended with the background:
+                    // split each into the logo's colour and how much of the
+                    // pixel it covers ("colour to alpha"), so edges stay
+                    // smooth on the plate instead of keeping a light fringe.
+                    float cr[3] = { c.r, c.g, c.b }, br[3] = { bgc.r, bgc.g, bgc.b };
+                    float cov = covMap[y * W + x];
+                    if (cov < 0.5f) {
+                        BOOL nearLogo = NO;
+                        for (int dy = -edgeR; dy <= edgeR && !nearLogo; dy++) for (int dx = -edgeR; dx <= edgeR; dx++) {
+                            long xx = (long)x + dx, yy = (long)y + dy;
+                            if (xx < 0 || yy < 0 || xx >= (long)W || yy >= (long)H) continue;
+                            if (covMap[yy * W + xx] >= 0.6f) { nearLogo = YES; break; }
+                        }
+                        if (!nearLogo) cov = 0;
+                    }
+                    if (cov < 0.004f) { out = plate; goto store; }
+                    float raw = 0;
+                    for (int k = 0; k < 3; k++) {
+                        float d = cr[k] - br[k];
+                        raw = fmaxf(raw, d < 0 ? (br[k] > 0.001f ? -d / br[k] : 0) : (br[k] < 0.999f ? d / (1 - br[k]) : 0));
+                    }
+                    if (raw < 0.9f && OKSat(c) >= 0.1f) {
+                        // Coloured edge: its real colour is that of the solid
+                        // logo next to it (the strongest one nearby); the
+                        // coverage is how far it sits from the background
+                        // towards that colour.
+                        float best = 0; long bi = -1;
+                        BOOL touchesBg = NO;
+                        for (int dy = -1; dy <= 1 && !touchesBg; dy++) for (int dx = -1; dx <= 1; dx++) {
+                            long xx = (long)x + dx, yy = (long)y + dy;
+                            if (xx >= 0 && yy >= 0 && xx < (long)W && yy < (long)H && covMap[yy * W + xx] < 0.08f) { touchesBg = YES; break; }
+                        }
+                        if (touchesBg)
+                        for (int dy = -edgeR - 1; dy <= edgeR + 1; dy++) for (int dx = -edgeR - 1; dx <= edgeR + 1; dx++) {
+                            long xx = (long)x + dx, yy = (long)y + dy;
+                            if (xx < 0 || yy < 0 || xx >= (long)W || yy >= (long)H) continue;
+                            if (covMap[yy * W + xx] < 0.97f) continue;
+                            uint8_t *q = orig + (yy * W + xx) * 4;
+                            if (q[3] == 0) continue;
+                            float qa = q[3] / 255.f;
+                            float v = OKDist((OKRGB){ q[0] / 255.f / qa, q[1] / 255.f / qa, q[2] / 255.f / qa }, bgc);
+                            if (v > best) { best = v; bi = yy * W + xx; }
+                        }
+                        if (bi >= 0) {
+                            uint8_t *q = orig + bi * 4;
+                            float qa = q[3] / 255.f;
+                            OKRGB gi = { q[0] / 255.f / qa, q[1] / 255.f / qa, q[2] / 255.f / qa };
+                            OKRGB d = { gi.r - bgc.r, gi.g - bgc.g, gi.b - bgc.b };
+                            float dd = d.r * d.r + d.g * d.g + d.b * d.b;
+                            if (dd > 0.01f) {
+                                float t = ((c.r - bgc.r) * d.r + (c.g - bgc.g) * d.g + (c.b - bgc.b) * d.b) / dd;
+                                t = fminf(1, fmaxf(0, t));
+                                out = OKMix(plate, gi, t);
+                                goto store;
+                            }
+                        }
+                    }
+                    g = (OKRGB){ br[0] + (cr[0] - br[0]) / cov, br[1] + (cr[1] - br[1]) / cov, br[2] + (cr[2] - br[2]) / cov };
+                    g = (OKRGB){ fminf(1, fmaxf(0, g.r)), fminf(1, fmaxf(0, g.g)), fminf(1, fmaxf(0, g.b)) };
+                    float gl = OKLum(g);
+                    if (OKSat(g) < 0.2f && gl < 0.35f) { float v = 1 - gl * 0.6f; g = (OKRGB){ v, v, v }; }   // dark text → light
+                    fg = cov;
+                } else if (OKSat(c) < 0.25f) {
+                    float l = OKLum(c);
                     g = OKMix(tint, (OKRGB){ 1, 1, 1 }, fmaxf(0, l - 0.85f) * 0.6f);                  // white glyph → app colour
                 }
                 out = OKMix(plate, g, fg);
             }
+        store:
             p[0] = (uint8_t)lroundf(fminf(1, fmaxf(0, out.r)) * 255 * a);
             p[1] = (uint8_t)lroundf(fminf(1, fmaxf(0, out.g)) * 255 * a);
             p[2] = (uint8_t)lroundf(fminf(1, fmaxf(0, out.b)) * 255 * a);
         }
     }
+    free(covMap);
+    free(orig);
     CGImageRef outImg = CGBitmapContextCreateImage(ctx);
     CGContextRelease(ctx);
     CGColorSpaceRelease(cs);
