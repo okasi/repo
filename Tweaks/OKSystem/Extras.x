@@ -346,6 +346,25 @@ static void XPop(XButton b, BOOL down) {
     [shape addAnimation:a forKey:@"bulge"];
 }
 
+// Out for as long as the button is held (checked every 30 ms), and at least
+// briefly for a quick click.
+static NSMutableSet<NSNumber *> *xHolding;
+static BOOL xSideDown;
+static void XPopWhileHeld(XButton b, BOOL (^held)(void)) {
+    if (!xHolding) xHolding = [NSMutableSet set];
+    if ([xHolding containsObject:@(b)]) return;
+    [xHolding addObject:@(b)];
+    XPop(b, YES);
+    CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+    [NSTimer scheduledTimerWithTimeInterval:0.03 repeats:YES block:^(NSTimer *t) {
+        CFAbsoluteTime age = CFAbsoluteTimeGetCurrent() - t0;
+        if ((held() && age < 60) || age < 0.15) return;
+        [t invalidate];
+        [xHolding removeObject:@(b)];
+        XPop(b, NO);
+    }];
+}
+
 static void XPopTap(XButton b) {
     XPop(b, YES);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ XPop(b, NO); });
@@ -366,7 +385,12 @@ static void XPopTap(XButton b) {
 %hook SBLockHardwareButton
 - (void)buttonDown:(id)event {
     %orig;
-    if (XB(@"popOutButtons")) XPopTap(XButtonSide);
+    // SpringBoard calls this with the press recogniser: state 1 when the
+    // button goes down, 3 (or cancelled/failed) when it comes back up.
+    long state = [event respondsToSelector:@selector(state)] ? ((long (*)(id, SEL))objc_msgSend)(event, @selector(state)) : 1;
+    xSideDown = state == 1 || state == 2;
+    if (state != 1 || !XB(@"popOutButtons")) return;
+    XPopWhileHeld(XButtonSide, ^BOOL { return xSideDown; });
 }
 %end
 %end
@@ -711,7 +735,8 @@ void OKThemesInit(NSMutableDictionary *features);
         && dlsym(RTLD_DEFAULT, "_UICreateScreenUIImage"))
         { %init(TVLock); XFeature(@"tvLock"); }
     if (XHas(@"SpringBoard", @selector(_handlePhysicalButtonEvent:), NO, "B@")
-        && XHas(@"SBLockHardwareButton", @selector(buttonDown:), NO, "v@")) {
+        && XHas(@"SBLockHardwareButton", @selector(buttonDown:), NO, "v@")
+) {
         %init(PopOut);
         if (XHas(@"SpringBoard", @selector(_ringerChanged:), NO, "v^")) %init(PopOutRinger16);
         else if (XHas(@"SpringBoard", @selector(_handleRingerSwitchEvent:), NO, NULL)) %init(PopOutRinger18);
