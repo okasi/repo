@@ -8,7 +8,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Speeds up SpringBoard’s own animations: opening and closing apps, the app switcher, folders and unlocking. Changes apply right away.</string>
+			<string>Speeds up SpringBoard’s animations (opening and closing apps, the app switcher, folders, unlocking) and, with Speed Up Apps Too, animations inside apps such as opening a page in Settings. Swipe-back gestures keep following your finger. Changes apply right away; apps already open pick them up too.</string>
 			<key>label</key>
 			<string>Speed</string>
 		</dict>
@@ -35,6 +35,18 @@
 				<real>2.0</real>
 				<real>3.0</real>
 			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>animInApps</string>
+			<key>label</key>
+			<string>Speed Up Apps Too</string>
 		</dict>
 		<dict>
 			<key>cell</key>
