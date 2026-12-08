@@ -65,7 +65,7 @@
     {
      "class": "DepictionTableTextView",
      "title": "Version",
-     "text": "1.5.4"
+     "text": "1.5.5"
     },
     {
      "class": "DepictionTableTextView",
@@ -88,6 +88,15 @@
    "tabname": "Changelog",
    "class": "DepictionStackView",
    "views": [
+    {
+     "class": "DepictionSubheaderView",
+     "title": "1.5.5",
+     "useBoldText": true
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "- Dark themes now make every icon dark: apps the theme has no icon for (and light icons a dark theme ships, like Gmail and Amazon) get a dark version in the theme's style, with the logo kept in its colours. Applies on the Home Screen, in folders and in Settings' app list."
+    },
     {
      "class": "DepictionSubheaderView",
      "title": "1.5.4",
