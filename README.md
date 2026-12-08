@@ -94,7 +94,7 @@ Long-press an App Store app → **Keep Running**. When you leave a kept app or l
 
 ### Animations
 
-- **Speed** (1×, 1.5×, 2×, 3×) shortens the response of SpringBoard's fluid springs and raises the speed of its animation settings, which covers opening and closing apps, the app switcher, folders and unlocking. It applies immediately.
+- **Speed** (1×, 1.5×, 2×, 3×) scales the values stored in SpringBoard's animation settings (spring response and stiffness, curve durations), which drive opening and closing apps, the app switcher, folders and unlocking, and speeds up SpringBoard's fixed-length fades. It applies immediately, without a respring. Measured on an iPhone 8: going home takes 0.55 s at 2× and 0.40 s at 3×, instead of 1.05 s.
 - **Skip Icon Fly-In on Unlock** and **Calm Icons While Editing** (no jiggle in edit mode).
 - **TV Lock Animation** squashes the screen into a glowing line, then a dot, then darkness, before the screen turns off from the side button or auto-lock. It is skipped with Reduce Motion.
 - **Button Pop-Outs** pop a pill out at the screen edge next to the volume buttons, the ringer switch and the side button while you press them. Button positions are estimated per screen size (home-button phones and X-style phones); iPads aren't supported.

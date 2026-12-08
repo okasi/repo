@@ -65,7 +65,7 @@
     {
      "class": "DepictionTableTextView",
      "title": "Version",
-     "text": "1.3.0"
+     "text": "1.3.1"
     },
     {
      "class": "DepictionTableTextView",
@@ -88,6 +88,15 @@
    "tabname": "Changelog",
    "class": "DepictionStackView",
    "views": [
+    {
+     "class": "DepictionSubheaderView",
+     "title": "1.3.1",
+     "useBoldText": true
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "- Fixed: Animation Speed had no effect on opening apps from the Home Screen or going home. It now speeds up those too (going home: 1.05 s → 0.40 s at 3×), and changes still apply without a respring."
+    },
     {
      "class": "DepictionSubheaderView",
      "title": "1.3.0",

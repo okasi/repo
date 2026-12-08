@@ -21,15 +21,21 @@ static NSDictionary *xPrefs;
 static double xSpeed = 1;
 static NSSet<NSString *> *xKeep;
 
+static void XReapplySpeed(void);
+
 static void XLoadPrefs(void) {
     NSDictionary *p = OKReadPrefs();
     double s = [p[@"animSpeed"] respondsToSelector:@selector(doubleValue)] ? [p[@"animSpeed"] doubleValue] : 1;
     id keep = p[@"keepAliveApps"];
-    dispatch_async(dispatch_get_main_queue(), ^{
+    void (^apply)(void) = ^{
+        double old = xSpeed;
         xPrefs = p;
         xSpeed = (s >= 0.25 && s <= 10) ? s : 1;
         xKeep = [NSSet setWithArray:[keep isKindOfClass:NSArray.class] ? keep : @[]];
-    });
+        if (xSpeed != old) XReapplySpeed();
+    };
+    // At launch this must be set before SpringBoard creates its settings objects.
+    if ([NSThread isMainThread]) apply(); else dispatch_async(dispatch_get_main_queue(), apply);
 }
 #define XB(k) OKBool(xPrefs, k)
 
@@ -54,13 +60,57 @@ static UIWindow *XOverlayWindow(CGFloat levelOffset) {
 
 #pragma mark - Animation speed
 
+// SpringBoard reads its animation settings objects' stored values directly
+// (home-screen launches and closes are driven frame by frame from them), so
+// the values themselves are scaled: each setter keeps the original value and
+// stores the sped-up one. Changing the speed re-runs the setters on every
+// settings object seen so far, so it applies without a respring.
+static NSHashTable *xTuned;
+static const void *kXBase = &kXBase;
+
+static void XRemember(id obj, NSString *key, double value) {
+    NSMutableDictionary *base = objc_getAssociatedObject(obj, kXBase);
+    if (!base) { base = [NSMutableDictionary dictionary]; objc_setAssociatedObject(obj, kXBase, base, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    base[key] = @(value);
+    if (!xTuned) xTuned = [NSHashTable weakObjectsHashTable];
+    [xTuned addObject:obj];
+}
+
+static void XReapplySpeed(void) {
+    for (id obj in xTuned.allObjects) {
+        NSDictionary *base = [objc_getAssociatedObject(obj, kXBase) copy];
+        for (NSString *key in base) {
+            SEL setter = NSSelectorFromString([NSString stringWithFormat:@"set%@%@:", [[key substringToIndex:1] uppercaseString], [key substringFromIndex:1]]);
+            if ([obj respondsToSelector:setter]) ((void (*)(id, SEL, double))objc_msgSend)(obj, setter, [base[key] doubleValue]);
+        }
+    }
+}
+
 %group Speed
 %hook SBFFluidBehaviorSettings
-// Spring response is the period of the spring: shorter is faster.
-- (double)response { double r = %orig; return xSpeed != 1 ? r / xSpeed : r; }
+// The spring's response is its period: shorter is faster.
+- (void)setResponse:(double)r { XRemember(self, @"response", r); %orig(r / xSpeed); }
 %end
 %hook SBFAnimationSettings
-- (double)speed { double s = %orig; return xSpeed != 1 ? s * xSpeed : s; }
+// Springs: k·s² runs s times faster; c·s keeps the same bounce. Curves: duration / s.
+- (void)setStiffness:(double)k { XRemember(self, @"stiffness", k); %orig(k * xSpeed * xSpeed); }
+- (void)setDamping:(double)c { XRemember(self, @"damping", c); %orig(c * xSpeed); }
+- (void)setDuration:(double)d { XRemember(self, @"duration", d); %orig(d / xSpeed); }
+%end
+// Fixed-length fades and transitions SpringBoard creates directly (springs are
+// already covered above, and repeating animations such as spinners are left alone).
+%hook CALayer
+- (void)addAnimation:(CAAnimation *)anim forKey:(NSString *)key {
+    if (xSpeed != 1 && anim && ![anim isKindOfClass:CASpringAnimation.class]
+        && ([anim isKindOfClass:CABasicAnimation.class] || [anim isKindOfClass:CAKeyframeAnimation.class] || [anim isKindOfClass:CATransition.class])
+        && anim.duration > 0.05 && anim.duration < 1.5 && anim.repeatCount == 0 && anim.repeatDuration == 0 && !anim.autoreverses) {
+        CAAnimation *fast = [anim copy];
+        fast.speed = anim.speed * xSpeed;
+        %orig(fast, key);
+        return;
+    }
+    %orig;
+}
 %end
 %end
 
@@ -562,7 +612,10 @@ static void XSaveFeatures(void) {
         XAfter(1.4, ^{ for (XButton b = XButtonVolumeUp; b <= XButtonRinger; b++) XPop(b, NO); });
     });
 
-    if (XHas(@"SBFFluidBehaviorSettings", @selector(response), NO, "d") && XHas(@"SBFAnimationSettings", @selector(speed), NO, "d"))
+    if (XHas(@"SBFFluidBehaviorSettings", @selector(setResponse:), NO, "vd")
+        && XHas(@"SBFAnimationSettings", @selector(setStiffness:), NO, "vd")
+        && XHas(@"SBFAnimationSettings", @selector(setDamping:), NO, "vd")
+        && XHas(@"SBFAnimationSettings", @selector(setDuration:), NO, "vd"))
         { %init(Speed); XFeature(@"speed"); }
     if (XHas(@"CSCoverSheetTransitionSettings", @selector(iconsFlyIn), NO, "B")) { %init(FlyIn); XFeature(@"flyIn"); }
     if (XHas(@"SBIconView", @selector(setEditingAnimationStrength:), NO, "vd")) { %init(Jiggle); XFeature(@"jiggle"); }
