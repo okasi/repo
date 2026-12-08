@@ -67,6 +67,13 @@ static NSArray<NSArray<NSString *> *> *OKSectionGroups(void) {
               @[ @"extras" ] ];
 }
 
+// How a theme is shown in the pane. Solid Glass's "Light" variant is its
+// standard look, so it's listed as "Default" (the folder and the saved
+// setting keep the real name).
+static NSString *OKThemeDisplayName(NSString *name) {
+    return [name isEqualToString:@"Light"] ? @"Default" : name;
+}
+
 // The theme in use, or @"" for Apple's icons.
 static NSString *OKActiveTheme(void) {
     NSArray *t = OKEnabledThemes(OKReadPrefs());
@@ -176,7 +183,7 @@ static NSString *OKBytes(unsigned long long b) {
     if ([sid isEqual:@"themes"]) {
         NSArray *t = [p[@"themes"] isKindOfClass:NSArray.class] ? p[@"themes"] : @[];
         if (!OKBool(p, @"themingEnabled") || !t.count) return @"Off";
-        return t[0];
+        return OKThemeDisplayName(t[0]);
     }
     if ([sid isEqual:@"lockscreen"]) return OKBool(p, @"skipLockScreen") ? @"Skipped" : @"Off";
     if ([sid isEqual:@"notifications"]) return OKBool(p, @"bannerTint") ? @"Tinted" : @"Off";
@@ -472,13 +479,13 @@ static UIImage *OKRowIcon(UIImage *src, UIColor *fill, NSString *symbol) {
     NSArray *installed = OKInstalledThemes();
     PSSpecifier *g = [PSSpecifier groupSpecifierWithName:@"Icon Theme"];
     [g setProperty:installed.count
-        ? @"Choose one. Only one theme can be used at a time; picking another replaces it. Icons change right away on the Home Screen, dock, folders, App Library, app switcher and in Settings."
+        ? @"Choose one. Only one theme can be used at a time; picking another replaces it. Original Icons are Apple's own. Icons change right away on the Home Screen, dock, folders, App Library, app switcher and in Settings."
         : @"No themes installed yet. Install an Anemone or SnowBoard theme from Sileo (Recommended → Solid Glass, for example), then choose it here." forKey:@"footerText"];
     NSMutableArray *rows = [NSMutableArray arrayWithObject:g];
     NSMutableArray *names = [NSMutableArray arrayWithObject:@""];
     [names addObjectsFromArray:installed];
     for (NSString *name in names) {
-        PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:name.length ? name : @"Default Icons" target:self set:nil get:nil detail:nil cell:PSStaticTextCell edit:nil];
+        PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:name.length ? OKThemeDisplayName(name) : @"Original Icons" target:self set:nil get:nil detail:nil cell:PSStaticTextCell edit:nil];
         [s setProperty:@YES forKey:@"enabled"];
         [s setProperty:name forKey:@"okTheme"];
         UIImage *icon = nil;
