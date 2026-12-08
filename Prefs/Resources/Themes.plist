@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Uses Anemone and SnowBoard themes: install a theme package from Sileo (Solid Glass, for example) and switch it on below. App icons change on the Home Screen, dock, folders, App Library and app switcher, right away. Themes listed first win when two have an icon for the same app.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>themingEnabled</string>
+			<key>label</key>
+			<string>Theme Icons</string>
+		</dict>
+	</array>
+	<key>title</key>
+	<string>Themes</string>
+</dict>
+</plist>

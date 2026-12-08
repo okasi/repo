@@ -596,6 +596,8 @@ static void XSaveFeatures(void) {
     [xFeatures writeToFile:OK_FEATURES_PATH atomically:YES];
 }
 
+void OKThemesInit(NSMutableDictionary *features);
+
 %ctor {
     if (![[NSProcessInfo processInfo].processName isEqualToString:@"SpringBoard"]) return;
     xLog = os_log_create("com.okasi.okasikit", "extras");
@@ -661,5 +663,6 @@ static void XSaveFeatures(void) {
         && XHas(@"BluetoothManager", @selector(setEnabled:), NO, "BB")
         && XHas(@"BluetoothManager", @selector(setPowered:), NO, "BB"))
         { %init(CCBluetooth); XFeature(@"ccBluetooth"); }
+    OKThemesInit(xFeatures);
     XSaveFeatures();
 }

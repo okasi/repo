@@ -12,6 +12,7 @@ One rootless jailbreak package, one Settings pane:
 | Containers | Several separate copies of an app's data, switched from its icon menu | inspired by Crane (independent implementation) |
 | Keep Running | Chosen apps never suspend, even with the phone locked | own implementation of the idea behind Immortalizer |
 | Animations | Faster SpringBoard and in-app animations, skip the unlock icon fly-in, calm editing jiggle, old-TV lock animation, iOS 18-style button pop-outs | own implementations of the ideas behind Speedster, TVLock and PopOutButtons |
+| Themes | Anemone / SnowBoard icon themes (IconBundles) on the Home Screen, dock, folders, App Library and app switcher, applied live; several themes at once in priority order | own Anemone-compatible engine (Anemone itself is closed source and rootful-only) |
 | Notifications | Banners and Lock Screen notifications tinted with their app's icon colour | own implementation of the idea behind Velvet |
 | Control Center | Wi-Fi / Bluetooth buttons turn the radio fully off instead of "until tomorrow" | own implementation of the idea behind RealCC |
 | Battery | Pause charging at a chosen level | own implementation of the idea behind ChargeLimiter |
@@ -101,6 +102,16 @@ Long-press an App Store app → **Keep Running**. When you leave a kept app or l
 - **Button Pop-Outs** pop a pill out at the screen edge next to the volume buttons, the ringer switch and the side button while you press them. Button positions are estimated per screen size (home-button phones and X-style phones); iPads aren't supported.
 - **Preview TV Lock** / **Preview Pop-Outs** play the effects without locking or pressing anything.
 
+### Themes
+
+Anemone itself is closed source and was never released for rootless jailbreaks, so OkasiKit includes its own engine that reads the same theme format. Themes live in `/var/jb/Library/Themes/<Name>.theme`; for each app, `IconBundles/<bundle id>-large.png` (or `<bundle id>.png`, with or without `@2x`/`@3x`) replaces its icon. Icons are cut to the system icon shape unless the theme's `Info.plist` sets `IB-MaskIcons` to false.
+
+Turn on **Theme Icons** and then the themes you want. The theme turned on last goes first; when two themes have an icon for the same app, the first one wins. SpringBoard swaps the icons in place, without a respring: it drops its icon caches and reloads every icon (checked on iOS 16.7 with Solid Glass Dark, Clear Light, 194 and 59 icons). Installing or updating a theme package is picked up the next time a setting changes.
+
+OkasiKit `Provides: com.anemonetheming.anemone`, so theme packages that depend on Anemone install from Sileo.
+
+Not themed yet: icons drawn by other apps (Settings' list, Spotlight, notification banners), the live Clock and Calendar icons, and the non-icon parts of a theme (`Bundles/`, `UIImages/`, such as status bar glyphs).
+
 ### Notifications
 
 **Tint With App Colour** lays a tint of the app icon's main colour (the heaviest saturated hue, or its average for monochrome icons) over banners and Lock Screen notifications, with an adjustable strength and an optional coloured outline. On iOS 18, where notifications no longer hold their icon image, the colour comes from the app's Home Screen icon.
@@ -160,6 +171,7 @@ This builds the vendored AntiDarkSword with its own build system, builds OkasiKi
 Shared/                 settings + container state helpers used by every component; OKHook.h guards hooks; OKLogo.h draws the logo
 Tweaks/OKSystem/        SpringBoard (Containers menu, badge), Settings (badge), appstored (version spoof), installd (min-OS bypass);
                         Extras.x: animations, TV lock, pop-outs, Keep Running, notification tint, Control Center
+                        Themes.x: Anemone-compatible icon themes
 Tweaks/OKContainers/    containermanagerd hook (container redirect)
 Tweaks/OKApp/           in-app: animation speed (all apps), container HOME, version reporting (opt-in)
 Tools/okctl/            root daemon: hotspot daemons, system services, containers, charge limit, clean up
