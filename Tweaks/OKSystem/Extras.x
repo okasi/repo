@@ -279,18 +279,34 @@ typedef NS_ENUM(NSInteger, XButton) { XButtonVolumeUp, XButtonVolumeDown, XButto
 static UIWindow *xPopWindow;
 static NSMutableDictionary<NSNumber *, CAShapeLayer *> *xBulges;
 
-// Where each button sits along the edge, as a fraction of the screen height
-// (centre, length), measured from the top of the display in portrait.
+// Where each button sits along the edge, in points from the top of the
+// display in portrait (centre, length).
+//
+// 4.7" phones (iPhone 6/6s/7/8/SE 2/SE 3) come from Apple's dimensional
+// drawing (iPhone SE 2nd/3rd generation, same body as iPhone 8): button
+// centres in mm from the top of the phone, the active area starting 17.19 mm
+// down and 104.05 mm tall (= 667 pt).
+static CGFloat XMM(CGFloat mmFromTop) { return (mmFromTop - 17.19) * 667.0 / 104.05; }
+
 static BOOL XButtonGeometry(XButton b, CGFloat *center, CGFloat *length, BOOL *rightEdge) {
     CGSize s = UIScreen.mainScreen.bounds.size;
     CGFloat H = MAX(s.width, s.height);
-    BOOL homeButton = H <= 736;   // 4.7" and 5.5" phones; X-style phones are taller
-    static const CGFloat home[4][2]    = { {0.210, 0.088}, {0.335, 0.088}, {0.210, 0.100}, {0.070, 0.050} };
-    static const CGFloat notched[4][2] = { {0.290, 0.075}, {0.392, 0.075}, {0.318, 0.125}, {0.180, 0.045} };
-    const CGFloat (*t)[2] = homeButton ? home : notched;
-    *center = t[b][0] * H;
-    *length = t[b][1] * H;
     *rightEdge = b == XButtonSide;
+    if (fabs(H - 667) < 1) {
+        //                              vol +             vol -             side              ring/silent
+        static const CGFloat c[4]   = { 34.56,            47.17,            34.64,            20.37 };
+        static const CGFloat len[4] = { 10.62,            10.62,            10.62,            5.61 };
+        *center = XMM(c[b]);
+        *length = len[b] * 667.0 / 104.05;
+    } else {
+        // Other sizes: estimated as fractions of the screen height.
+        BOOL homeButton = H <= 736;   // 5.5" phones; X-style phones are taller
+        static const CGFloat home[4][2]    = { {0.210, 0.088}, {0.335, 0.088}, {0.210, 0.100}, {0.070, 0.050} };
+        static const CGFloat notched[4][2] = { {0.290, 0.075}, {0.392, 0.075}, {0.318, 0.125}, {0.180, 0.045} };
+        const CGFloat (*t)[2] = homeButton ? home : notched;
+        *center = t[b][0] * H;
+        *length = t[b][1] * H;
+    }
     return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
 }
 
