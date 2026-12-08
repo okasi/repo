@@ -87,6 +87,27 @@ static void XReapplySpeed(void) {
 }
 
 static BOOL xTVBusy;   // the TV lock animation is playing
+
+// Lock Screen <-> Home Screen: the cover sheet slides on a display-link spring
+// (tension = stiffness, friction = damping), scaled like the springs below.
+%group SpeedCoverSheet
+%hook CSCoverSheetTransitionsSettings
+- (void)setTension:(double)k { XRemember(self, @"tension", k); %orig(k * xSpeed * xSpeed); }
+- (void)setFriction:(double)c { XRemember(self, @"friction", c); %orig(c * xSpeed); }
+- (void)setInPlaceTension:(double)k { XRemember(self, @"inPlaceTension", k); %orig(k * xSpeed * xSpeed); }
+- (void)setInPlaceFriction:(double)c { XRemember(self, @"inPlaceFriction", c); %orig(c * xSpeed); }
+%end
+%end
+
+// Unlocking: the Home Screen icons zoom in on the fly-in spring.
+%group SpeedFlyIn
+%hook CSCoverSheetFlyInSettings
+- (void)setIconsFlyInTension:(double)k { XRemember(self, @"iconsFlyInTension", k); %orig(k * xSpeed * xSpeed); }
+- (void)setIconsFlyInFriction:(double)c { XRemember(self, @"iconsFlyInFriction", c); %orig(c * xSpeed); }
+- (void)setIconsFlyInInteractiveResponseMin:(double)r { XRemember(self, @"iconsFlyInInteractiveResponseMin", r); %orig(r / xSpeed); }
+- (void)setIconsFlyInInteractiveResponseMax:(double)r { XRemember(self, @"iconsFlyInInteractiveResponseMax", r); %orig(r / xSpeed); }
+%end
+%end
 %group Speed
 %hook SBFFluidBehaviorSettings
 // The spring's response is its period: shorter is faster.
@@ -629,6 +650,16 @@ void OKThemesInit(NSMutableDictionary *features);
         && XHas(@"SBFAnimationSettings", @selector(setDamping:), NO, "vd")
         && XHas(@"SBFAnimationSettings", @selector(setDuration:), NO, "vd"))
         { %init(Speed); XFeature(@"speed"); }
+    if (XHas(@"CSCoverSheetTransitionsSettings", @selector(setTension:), NO, "vd")
+        && XHas(@"CSCoverSheetTransitionsSettings", @selector(setFriction:), NO, "vd")
+        && XHas(@"CSCoverSheetTransitionsSettings", @selector(setInPlaceTension:), NO, "vd")
+        && XHas(@"CSCoverSheetTransitionsSettings", @selector(setInPlaceFriction:), NO, "vd"))
+        %init(SpeedCoverSheet);
+    if (XHas(@"CSCoverSheetFlyInSettings", @selector(setIconsFlyInTension:), NO, "vd")
+        && XHas(@"CSCoverSheetFlyInSettings", @selector(setIconsFlyInFriction:), NO, "vd")
+        && XHas(@"CSCoverSheetFlyInSettings", @selector(setIconsFlyInInteractiveResponseMin:), NO, "vd")
+        && XHas(@"CSCoverSheetFlyInSettings", @selector(setIconsFlyInInteractiveResponseMax:), NO, "vd"))
+        %init(SpeedFlyIn);
     if (XHas(@"CSCoverSheetTransitionSettings", @selector(iconsFlyIn), NO, "B")) { %init(FlyIn); XFeature(@"flyIn"); }
     if (XHas(@"SBIconView", @selector(setEditingAnimationStrength:), NO, "vd")) { %init(Jiggle); XFeature(@"jiggle"); }
     if (XHas(@"SBSleepWakeHardwareButtonInteraction", @selector(_performSleep), NO, "v")

@@ -65,7 +65,7 @@
     {
      "class": "DepictionTableTextView",
      "title": "Version",
-     "text": "1.4.4"
+     "text": "1.4.5"
     },
     {
      "class": "DepictionTableTextView",
@@ -88,6 +88,15 @@
    "tabname": "Changelog",
    "class": "DepictionStackView",
    "views": [
+    {
+     "class": "DepictionSubheaderView",
+     "title": "1.4.5",
+     "useBoldText": true
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "- Animation Speed now also speeds up unlocking: going from the Lock Screen to the Home Screen (the icons zooming in) takes 0.28 s at 3× instead of 0.65 s."
+    },
     {
      "class": "DepictionSubheaderView",
      "title": "1.4.4",
