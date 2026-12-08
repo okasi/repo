@@ -65,7 +65,7 @@
     {
      "class": "DepictionTableTextView",
      "title": "Version",
-     "text": "1.3.1"
+     "text": "1.3.2"
     },
     {
      "class": "DepictionTableTextView",
@@ -88,6 +88,15 @@
    "tabname": "Changelog",
    "class": "DepictionStackView",
    "views": [
+    {
+     "class": "DepictionSubheaderView",
+     "title": "1.3.2",
+     "useBoldText": true
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "- Animation Speed now also speeds up animations inside apps, such as opening a page in Settings (0.35 s → 0.12 s at 3×). Turn off **Speed Up Apps Too** to keep it to SpringBoard. Swipe-back still follows your finger."
+    },
     {
      "class": "DepictionSubheaderView",
      "title": "1.3.1",

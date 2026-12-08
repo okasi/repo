@@ -46,6 +46,7 @@ static inline NSDictionary *OKDefaults(void) {
         @"containersEnabled": @YES,
         // Look & feel (SpringBoard)
         @"animSpeed": @1.0,             // 1, 1.5, 2, 3
+        @"animInApps": @YES,            // apply animSpeed inside apps too
         @"animNoFlyIn": @NO,
         @"animNoJiggle": @NO,
         @"tvLock": @NO,

@@ -11,7 +11,7 @@ One rootless jailbreak package, one Settings pane:
 | Newer-iOS apps | Download any App Store version, report a newer iOS on those purchases, let apps that need a newer iOS install | [MuffinStore](https://github.com/mineek/MuffinStore) (vendored), idea from [appstoretroller](https://github.com/mineek/appstoretroller) |
 | Containers | Several separate copies of an app's data, switched from its icon menu | inspired by Crane (independent implementation) |
 | Keep Running | Chosen apps never suspend, even with the phone locked | own implementation of the idea behind Immortalizer |
-| Animations | Faster SpringBoard animations, skip the unlock icon fly-in, calm editing jiggle, old-TV lock animation, iOS 18-style button pop-outs | own implementations of the ideas behind Speedster, TVLock and PopOutButtons |
+| Animations | Faster SpringBoard and in-app animations, skip the unlock icon fly-in, calm editing jiggle, old-TV lock animation, iOS 18-style button pop-outs | own implementations of the ideas behind Speedster, TVLock and PopOutButtons |
 | Notifications | Banners and Lock Screen notifications tinted with their app's icon colour | own implementation of the idea behind Velvet |
 | Control Center | Wi-Fi / Bluetooth buttons turn the radio fully off instead of "until tomorrow" | own implementation of the idea behind RealCC |
 | Battery | Pause charging at a chosen level | own implementation of the idea behind ChargeLimiter |
@@ -95,6 +95,7 @@ Long-press an App Store app → **Keep Running**. When you leave a kept app or l
 ### Animations
 
 - **Speed** (1×, 1.5×, 2×, 3×) scales the values stored in SpringBoard's animation settings (spring response and stiffness, curve durations), which drive opening and closing apps, the app switcher, folders and unlocking, and speeds up SpringBoard's fixed-length fades. It applies immediately, without a respring. Measured on an iPhone 8: going home takes 0.55 s at 2× and 0.40 s at 3×, instead of 1.05 s.
+- **Speed Up Apps Too** (on by default) applies the same speed inside apps: short one-off animations such as opening a page in Settings, sheets and fades (a Settings page push goes from 0.35 s to 0.12 s at 3×). Animations on a paused layer, which is how swipe-back follows your finger, and long or repeating ones keep their own timing.
 - **Skip Icon Fly-In on Unlock** and **Calm Icons While Editing** (no jiggle in edit mode).
 - **TV Lock Animation** squashes the screen into a glowing line, then a dot, then darkness, before the screen turns off from the side button or auto-lock. It is skipped with Reduce Motion.
 - **Button Pop-Outs** pop a pill out at the screen edge next to the volume buttons, the ringer switch and the side button while you press them. Button positions are estimated per screen size (home-button phones and X-style phones); iPads aren't supported.
@@ -160,7 +161,7 @@ Shared/                 settings + container state helpers used by every compone
 Tweaks/OKSystem/        SpringBoard (Containers menu, badge), Settings (badge), appstored (version spoof), installd (min-OS bypass);
                         Extras.x: animations, TV lock, pop-outs, Keep Running, notification tint, Control Center
 Tweaks/OKContainers/    containermanagerd hook (container redirect)
-Tweaks/OKApp/           in-app: container HOME, version reporting (opt-in)
+Tweaks/OKApp/           in-app: animation speed (all apps), container HOME, version reporting (opt-in)
 Tools/okctl/            root daemon: hotspot daemons, system services, containers, charge limit, clean up
 Tools/hotspot/          builds pftun and misctl from the vendored sources
 Prefs/                  Settings pane: OKRootListController (list + status), OKHeroView (header), one plist per page
