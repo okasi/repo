@@ -63,6 +63,7 @@ static inline NSDictionary *OKDefaults(void) {
         // System (okctl)
         @"chargeLimitEnabled": @NO,
         @"chargeLimit": @80,
+        @"chargeSound": @YES,           // the chime when charging starts
         @"cleanAppCaches": @YES,
         @"cleanLogs": @YES,
         @"cleanAptCache": @YES,

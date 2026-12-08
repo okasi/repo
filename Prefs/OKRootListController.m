@@ -44,8 +44,8 @@ static NSDictionary<NSString *, OKSection *> *OKSections(void) {
                                          blurb:@"Banners and Lock Screen notifications wear their app's colours."],
             @"controlcenter": [OKSection title:@"Control Center" subtitle:@"Real Wi-Fi & Bluetooth off" symbol:@"switch.2" color:0x7FA8FF color2:0x3D5AFE plist:@"ControlCenter"
                                          blurb:@"Make the Wi-Fi and Bluetooth buttons actually switch the radios off."],
-            @"battery": [OKSection title:@"Battery" subtitle:@"Charge limit" symbol:@"battery.75" color:0xB4F05A color2:0x34C759 plist:@"Battery"
-                                   blurb:@"Stop charging at a level you choose, to keep the battery healthy for longer."],
+            @"battery": [OKSection title:@"Battery" subtitle:@"Charge limit · charging sound" symbol:@"battery.75" color:0xB4F05A color2:0x34C759 plist:@"Battery"
+                                   blurb:@"Stop charging at a level you choose, and plug in without the chime."],
             @"cleanup": [OKSection title:@"Clean Up" subtitle:@"Caches · logs · leftovers" symbol:@"sparkles" color:0x6FD8FF color2:0x1E9BEF plist:@"CleanUp"
                                    blurb:@"Clear caches, crash logs and leftover downloads in one tap."],
             @"extras": [OKSection title:@"Recommended" subtitle:@"Filza · Solid Glass · SFSymbols" symbol:@"star.fill" color:0xFFD54F color2:0xFFA000 plist:@"Extras"
@@ -162,7 +162,10 @@ static NSString *OKBytes(unsigned long long b) {
     }
     if ([sid isEqual:@"notifications"]) return OKBool(p, @"bannerTint") ? @"Tinted" : @"Off";
     if ([sid isEqual:@"controlcenter"]) return OKBool(p, @"ccWifiOff") || OKBool(p, @"ccBluetoothOff") ? @"On" : @"Off";
-    if ([sid isEqual:@"battery"]) return OKBool(p, @"chargeLimitEnabled") ? [NSString stringWithFormat:@"%ld%%", (long)(OKInt(p, @"chargeLimit") ?: 80)] : @"Off";
+    if ([sid isEqual:@"battery"]) {
+        if (OKBool(p, @"chargeLimitEnabled")) return [NSString stringWithFormat:@"%ld%%", (long)(OKInt(p, @"chargeLimit") ?: 80)];
+        return OKBool(p, @"chargeSound") ? @"Off" : @"Silent";
+    }
     if ([sid isEqual:@"cleanup"]) {
         NSDictionary *c = [NSDictionary dictionaryWithContentsOfFile:OK_CLEAN_PATH];
         return c ? [NSString stringWithFormat:@"%@ Freed", OKBytes([c[@"bytes"] unsignedLongLongValue])] : nil;
@@ -336,7 +339,7 @@ static NSString *OKBytes(unsigned long long b) {
     if (feat) {
         NSDictionary *need = @{ @"animSpeed": @"speed", @"animNoFlyIn": @"flyIn", @"animNoJiggle": @"jiggle", @"tvLock": @"tvLock",
                                 @"popOutButtons": @"popOut", @"keepAliveEnabled": @"keepAlive", @"bannerTint": @"banners",
-                                @"bannerBorder": @"banners", @"bannerTintStrength": @"banners", @"ccWifiOff": @"ccWifi", @"ccBluetoothOff": @"ccBluetooth", @"themingEnabled": @"themes" };
+                                @"bannerBorder": @"banners", @"bannerTintStrength": @"banners", @"ccWifiOff": @"ccWifi", @"ccBluetoothOff": @"ccBluetooth", @"themingEnabled": @"themes", @"chargeSound": @"chargeSound" };
         NSMutableArray *missing = [NSMutableArray array];
         for (PSSpecifier *s in specs) {
             NSString *f = need[[s propertyForKey:@"key"] ?: @""];

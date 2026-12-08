@@ -194,6 +194,15 @@ static void XTVPlay(void (^then)(void)) {
     }];
 }
 
+// Charging chime: SpringBoard plays it from here when a power source connects.
+%group ChargeSound
+%hook SBUIController
+- (void)playChargingChimeIfAppropriate {
+    if (XB(@"chargeSound")) %orig;
+}
+%end
+%end
+
 %group TVLock
 %hook SBSleepWakeHardwareButtonInteraction
 - (void)_performSleep {
@@ -665,5 +674,6 @@ void OKThemesInit(NSMutableDictionary *features);
         && XHas(@"BluetoothManager", @selector(setPowered:), NO, "BB"))
         { %init(CCBluetooth); XFeature(@"ccBluetooth"); }
     OKThemesInit(xFeatures);
+    if (XHas(@"SBUIController", @selector(playChargingChimeIfAppropriate), NO, "v")) { %init(ChargeSound); XFeature(@"chargeSound"); }
     XSaveFeatures();
 }
