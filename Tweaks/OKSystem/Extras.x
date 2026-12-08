@@ -2,7 +2,7 @@
 // OkasiKit's own implementations, each behind its own setting:
 //   animSpeed / animNoFlyIn / animNoJiggle - faster SpringBoard animations
 //   tvLock          - old-TV switch-off animation when the screen locks
-//   popOutButtons   - a pill pops out at the screen edge next to a pressed button
+//   popOutButtons   - iOS 26-style black bulge at the screen edge next to a pressed button
 //   keepAliveApps   - chosen apps stay running (foreground) when left or locked
 //   bannerTint      - notifications tinted with their app's icon colour
 //   ccWifiOff / ccBluetoothOff - Control Center buttons turn the radio fully off
@@ -277,7 +277,7 @@ typedef NS_ENUM(NSInteger, XButton) { XButtonVolumeUp, XButtonVolumeDown, XButto
 @end
 
 static UIWindow *xPopWindow;
-static NSMutableDictionary<NSNumber *, UIView *> *xPills;
+static NSMutableDictionary<NSNumber *, CAShapeLayer *> *xBulges;
 
 // Where each button sits along the edge, as a fraction of the screen height
 // (centre, length), measured from the top of the display in portrait.
@@ -294,47 +294,61 @@ static BOOL XButtonGeometry(XButton b, CGFloat *center, CGFloat *length, BOOL *r
     return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
 }
 
+// The iOS 26 look: a black bulge grows out of the screen edge where the
+// button is, as if the button pushed the edge in. Its sides are S-curves that
+// leave the edge tangentially, so it reads as part of the bezel rather than a
+// separate pill. Depth 0 lies flat on the edge, so the same path shape
+// animates smoothly between rest and pressed.
+static CGPathRef XBulgePath(CGFloat c, CGFloat len, CGFloat depth, BOOL right, CGFloat W) {
+    CGFloat f = depth * 2.2;                  // how far the fillets run along the edge
+    CGFloat k = f * 0.55;                     // control-point reach for vertical tangents
+    CGFloat top = c - len / 2, bot = c + len / 2;
+    CGPoint (^P)(CGFloat, CGFloat) = ^CGPoint(CGFloat x, CGFloat y) { return CGPointMake(right ? W - x : x, y); };
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:P(-4, top - f)];
+    [p addLineToPoint:P(0, top - f)];
+    [p addCurveToPoint:P(depth, top) controlPoint1:P(0, top - f + k) controlPoint2:P(depth, top - k)];
+    [p addLineToPoint:P(depth, bot)];
+    [p addCurveToPoint:P(0, bot + f) controlPoint1:P(depth, bot + k) controlPoint2:P(0, bot + f - k)];
+    [p addLineToPoint:P(-4, bot + f)];
+    [p closePath];
+    return p.CGPath;
+}
+
 static void XPop(XButton b, BOOL down) {
     CGFloat c, len; BOOL right;
     if (!XButtonGeometry(b, &c, &len, &right)) return;
     if (!xPopWindow) {
         xPopWindow = XOverlayWindow(40);
-        xPills = [NSMutableDictionary dictionary];
+        xBulges = [NSMutableDictionary dictionary];
     }
     xPopWindow.hidden = NO;
-    UIView *pill = xPills[@(b)];
-    CGFloat W = xPopWindow.bounds.size.width, thick = 8, out = 6;
-    CGRect hidden = CGRectMake(right ? W : -thick, c - len / 2, thick, len);
-    CGRect shown = CGRectOffset(hidden, right ? -out : out, 0);
-    if (!pill) {
-        pill = [[UIView alloc] initWithFrame:hidden];
-        pill.layer.cornerRadius = thick / 2;
-        pill.layer.cornerCurve = kCACornerCurveContinuous;
-        pill.backgroundColor = [UIColor colorWithWhite:0.96 alpha:0.95];
-        pill.layer.borderWidth = 0.5;
-        pill.layer.borderColor = [UIColor colorWithWhite:0 alpha:0.25].CGColor;
-        pill.layer.shadowColor = UIColor.blackColor.CGColor;
-        pill.layer.shadowOpacity = 0.35;
-        pill.layer.shadowRadius = 4;
-        pill.layer.shadowOffset = CGSizeZero;
-        [xPopWindow addSubview:pill];
-        xPills[@(b)] = pill;
+    CGFloat W = xPopWindow.bounds.size.width;
+    CAShapeLayer *shape = xBulges[@(b)];
+    if (!shape) {
+        shape = [CAShapeLayer layer];
+        shape.frame = xPopWindow.bounds;
+        shape.fillColor = UIColor.blackColor.CGColor;
+        shape.path = XBulgePath(c, len, 0, right, W);
+        [xPopWindow.layer addSublayer:shape];
+        xBulges[@(b)] = shape;
     }
-    if (down) {
-        [UIView animateWithDuration:0.28 delay:0 usingSpringWithDamping:0.62 initialSpringVelocity:0.8
-                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
-            pill.frame = CGRectInset(shown, 0, -len * 0.04);
-        } completion:nil];
-    } else {
-        [UIView animateWithDuration:0.22 delay:0.05 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseIn animations:^{
-            pill.frame = hidden;
-        } completion:nil];
-    }
+    // Pressed: pushes in and stretches a little; released: springs back flat.
+    CGPathRef to = down ? XBulgePath(c, len * 1.06, 7.5, right, W) : XBulgePath(c, len, 0, right, W);
+    CASpringAnimation *a = [CASpringAnimation animationWithKeyPath:@"path"];
+    a.fromValue = (__bridge id)(((CAShapeLayer *)shape.presentationLayer).path ?: shape.path);
+    a.toValue = (__bridge id)to;
+    a.mass = 1;
+    a.stiffness = down ? 520 : 340;
+    a.damping = down ? 19 : 22;
+    a.duration = a.settlingDuration;
+    shape.path = to;
+    [shape addAnimation:a forKey:@"bulge"];
 }
 
 static void XPopTap(XButton b) {
     XPop(b, YES);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ XPop(b, NO); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ XPop(b, NO); });
 }
 
 %group PopOut
