@@ -15,7 +15,7 @@ One rootless jailbreak package, one Settings pane:
 | Themes | Anemone / SnowBoard icon themes (IconBundles) on the Home Screen, dock, folders, App Library and app switcher, applied live; one theme at a time | own Anemone-compatible engine (Anemone itself is closed source and rootful-only) |
 | Notifications | Banners and Lock Screen notifications tinted with their app's icon colour | own implementation of the idea behind Velvet |
 | Control Center | Wi-Fi / Bluetooth buttons turn the radio fully off instead of "until tomorrow" | own implementation of the idea behind RealCC |
-| Battery | Pause charging at a chosen level | own implementation of the idea behind ChargeLimiter |
+| Battery | Pause charging at a chosen level; turn off the charging chime | own implementation of the idea behind ChargeLimiter |
 | Clean Up | Clear app caches, crash logs, downloaded packages and old temporary files | own implementation of the idea behind iCleaner |
 | Recommended | Links to Filza, Solid Glass and PoomSmart's SFSymbols in Sileo (they can't be bundled) | — |
 
@@ -130,6 +130,8 @@ With **Wi-Fi Turns Fully Off** / **Bluetooth Turns Fully Off**, tapping a lit Wi
 ### Battery
 
 **Limit Charging** pauses charging at the chosen level (50–100%, in steps of 5) and resumes 5% below it. `okctl` sets `PredictiveChargingInhibit` on the battery service, the same switch Optimised Battery Charging uses, so the phone keeps running from the charger. It reacts to every battery event and rechecks once a minute; some batteries take up to two minutes to react. Charging is always allowed below 5%, and turning the option off (or uninstalling) allows it again. The page shows level, status, temperature and cycle count.
+
+**Charging Sound** off skips SpringBoard's `-[SBUIController playChargingChimeIfAppropriate]`, so plugging in is silent; the screen still wakes. Accessory chimes (MagSafe cases and the like) are separate and unchanged.
 
 ### Clean Up
 
