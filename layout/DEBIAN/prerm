@@ -1,0 +1,14 @@
+#!/bin/sh
+J=/var/jb
+LC=$J/usr/bin/launchctl
+[ -x "$LC" ] || LC=$J/bin/launchctl
+case "$1" in
+    remove|purge)
+        # stop hotspot daemons, remove pf rules, restore stopped system services
+        $J/usr/libexec/okctl teardown 2>/dev/null
+        "$LC" unload $J/Library/LaunchDaemons/com.okasi.okasikit.okctl.plist 2>/dev/null
+        "$LC" unload $J/Library/LaunchDaemons/c.eolnmsuk.corelliumdecoy.plist 2>/dev/null
+        [ -x $J/usr/bin/uicache ] && $J/usr/bin/uicache -u $J/Applications/MuffinStore.app 2>/dev/null
+        ;;
+esac
+exit 0

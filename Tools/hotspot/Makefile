@@ -1,0 +1,19 @@
+# Builds the native parts of ios-hotspot-vpn-keepalive (vendored, MIT).
+# Needs the XNU headers from scripts/fetch-deps.sh.
+include $(THEOS)/makefiles/common.mk
+
+HS = ../../vendor/hotspot-vpn-keepalive/phone
+XNU := $(abspath ../../.deps/xnu)
+
+TOOL_NAME = pftun misctl
+
+pftun_FILES = $(HS)/pftun/pftun.c
+pftun_CFLAGS = -I$(XNU) -DPRIVATE -D__APPLE_API_PRIVATE -Wno-everything
+pftun_INSTALL_PATH = /usr/local/bin
+
+misctl_FILES = $(HS)/tools/misctl.c
+misctl_CFLAGS = -Wno-everything
+misctl_CODESIGN_FLAGS = -S$(HS)/tools/misctl.xml
+misctl_INSTALL_PATH = /usr/local/bin
+
+include $(THEOS_MAKE_PATH)/tool.mk
