@@ -116,6 +116,8 @@ Besides app icons, OkasiKit reads these parts of a theme:
 
 Pick a theme from the **Icon Theme** list (a checkmark shows the one in use; only one theme can be used at a time), or **Default Icons** for no theme. SpringBoard swaps the icons in place, without a respring: it drops its icon caches and reloads every icon (checked on iOS 16.7 with Solid Glass Dark, Clear Light, 194 and 59 icons). Installing or updating a theme package is picked up the next time a setting changes.
 
+With a dark theme (its name contains "Dark", or `OKDarkIcons` is true in its Info.plist), icons the theme doesn't cover, and light icons it does ship, get a generated dark version in the theme's style: the icon's background, estimated from a band just inside its edge (straight gradients included), becomes a dark graphite plate. A light glyph on a coloured background takes that colour (like iOS 18 dark icons); colourful logos on white keep their colours, with black parts lightened; busy light artwork has its brightness flipped; icons that are already dark are left alone. This applies on the Home Screen, in folders and in Settings' app list.
+
 OkasiKit `Provides: com.anemonetheming.anemone`, so theme packages that depend on Anemone install from Sileo.
 
 Not themed yet: Spotlight and notification banner icons, `UIImages/` (status bar glyphs), and folder backgrounds. Clock hand colours follow a theme change after a respring; everything else changes live.

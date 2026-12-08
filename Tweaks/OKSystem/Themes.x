@@ -18,6 +18,7 @@
 #import <objc/message.h>
 #import "../../Shared/OKPrefs.h"
 #import "../../Shared/OKThemes.h"
+#import "../../Shared/OKDarkIcon.h"
 #import "../../Shared/OKHook.h"
 
 typedef struct { CGSize size; CGFloat scale; CGFloat continuousCornerRadius; } OKIconImageInfo;
@@ -48,6 +49,7 @@ static UIImage *tMask;                                // the theme's icon shape,
 static UIImage *tClockFace;                           // ClockIconBackgroundSquare
 static UIColor *tHandColor, *tSecondsColor;           // from the theme's clock hand images
 static NSDictionary *tCalDay, *tCalDate;              // Calendar text settings
+static BOOL tDark;                                    // a dark theme: darken the icons it lacks
 static BOOL tExtrasPending;                           // load them on first use (UIImage needs UIScreen)
 
 #pragma mark - Theme files
@@ -265,6 +267,22 @@ static BOOL TIsClock(SBIcon *icon) {
     return tClockFace && [icon respondsToSelector:@selector(applicationBundleID)] && [[icon applicationBundleID] isEqualToString:@"com.apple.mobiletimer"];
 }
 
+// The dark version of an app icon, for a dark theme: the app's own icon when
+// the theme has none, or a theme icon that is itself light (some dark themes
+// ship light icons for Gmail, Amazon, …). Cached; nil when already dark.
+static UIImage *TDarkened(SBIcon *icon, UIImage *orig) {
+    if (!tDark || !orig) return nil;
+    NSString *bid = [icon respondsToSelector:@selector(applicationBundleID)] ? [icon applicationBundleID] : nil;
+    if (!bid.length && [icon respondsToSelector:@selector(leafIdentifier)]) bid = [(id)icon valueForKey:@"leafIdentifier"];   // web clips
+    if (!bid.length) return nil;
+    NSString *key = [NSString stringWithFormat:@"dark/%@/%p/%.0fx%.0f@%.0f", bid, orig.CGImage, orig.size.width, orig.size.height, orig.scale];
+    id hit = [tImages objectForKey:key];
+    if (hit) return hit == NSNull.null ? nil : hit;
+    UIImage *d = OKDarkIcon(orig);
+    [tImages setObject:d ?: (id)NSNull.null forKey:key];
+    return d;
+}
+
 static UIImage *TCalendarBackground(void) {
     NSArray *e = tIndex[@"com.apple.mobilecal"];
     return e ? TLoad(e[0]) : nil;
@@ -279,9 +297,10 @@ static UIImage *TCalendarBackground(void) {
     if (TIsClock((SBIcon *)self)) return TShape(object_getClass(self), TClockStill(info), info);
     BOOL mask = YES;
     UIImage *t = TThemed((SBIcon *)self, &mask);
+    if (t) t = TDarkened((SBIcon *)self, t) ?: t;
     if (t) return mask ? TShape(object_getClass(self), TRender(t, info), info) : TRender(t, info);
-    if (tMask) {
-        UIImage *u = [(SBIcon *)self unmaskedIconImageWithInfo:info];
+    if (tMask || tDark) {
+        UIImage *u = [(SBIcon *)self unmaskedIconImageWithInfo:info];   // darkened below for a dark theme
         if (u) return TShape(object_getClass(self), u, info);
     }
     return %orig;
@@ -290,7 +309,9 @@ static UIImage *TCalendarBackground(void) {
     TEnsureExtras();
     if (TIsClock((SBIcon *)self)) return TClockStill(info);
     UIImage *t = TThemed((SBIcon *)self, NULL);
-    return t ? TRender(t, info) : %orig;
+    if (t) return TRender(TDarkened((SBIcon *)self, t) ?: t, info);
+    UIImage *o = %orig;
+    return TDarkened((SBIcon *)self, o) ?: o;
 }
 %end
 
@@ -384,6 +405,7 @@ static void TApply(BOOL force) {
     tStamp = stamp;
     [tImages removeAllObjects];
     tIndex = OKThemeIndex(enabled);
+    tDark = enabled.count && OKThemeIsDark(enabled[0], OKThemeInfo(enabled[0]));
     tExtrasPending = NO;
     TLoadExtras(enabled);
     os_log(tLog, "themes %{public}@: %lu icons, mask %d", enabled, (unsigned long)tIndex.count, tMask != nil);
@@ -435,6 +457,7 @@ void OKThemesInit(NSMutableDictionary *features) {
     tActive = TEnabled();
     tStamp = TStamp(tActive);
     tIndex = OKThemeIndex(tActive);
+    tDark = tActive.count && OKThemeIsDark(tActive[0], OKThemeInfo(tActive[0]));
     tExtrasPending = YES;
     %init(Themes);
     if (OKHasMethod(tLog, @"SBHCalendarApplicationIcon", @selector(generateIconImageWithInfo:), NO, NULL)
