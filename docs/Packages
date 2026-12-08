@@ -1,5 +1,5 @@
 Package: com.okasi.okasikit
-Version: 1.5.5
+Version: 1.5.6
 Architecture: iphoneos-arm64
 Maintainer: okasi
 Installed-Size: 11376
@@ -8,11 +8,11 @@ Recommends: com.tigisoftware.filza
 Conflicts: com.eolnmsuk.antidarksword, dev.mineek.appstoretroller
 Replaces: com.eolnmsuk.antidarksword
 Provides: com.eolnmsuk.antidarksword, com.anemonetheming.anemone (= 3.0)
-Filename: debs/com.okasi.okasikit_1.5.5_iphoneos-arm64.deb
-Size: 7510666
-MD5sum: 756f140c73b8360936d4f8b70060df7a
-SHA1: 77359446a57b122cd08f6ab219ac99a1d0dab07a
-SHA256: 56c017f00c112c91059bc39bbad99f5c1aa07921f91101ab179f95ab76504c50
+Filename: debs/com.okasi.okasikit_1.5.6_iphoneos-arm64.deb
+Size: 7511322
+MD5sum: b56f28fd993863af9ef8c705be469e6c
+SHA1: e4223e40eb0ec77f861314add340b7fdfce85740
+SHA256: 6cc929cf59fcb39388f1d8d153c09ff475db6588cf669f0a3c6807f12065f1a3
 Section: Tweaks
 Homepage: https://github.com/okasi/repo
 Description: AntiDarkSword exploit mitigation, Personal Hotspot keep-awake and VPN sharing, OTA blocking, newer-iOS App Store apps, per-app data containers, keep-running apps, faster animations with TV lock and button pop-outs, Anemone-compatible icon themes, app-coloured notifications, real Control Center Wi-Fi/Bluetooth off, a charge limit and silent charging, background-service trimming and clean up, in one package.

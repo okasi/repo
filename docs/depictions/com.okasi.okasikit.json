@@ -65,7 +65,7 @@
     {
      "class": "DepictionTableTextView",
      "title": "Version",
-     "text": "1.5.5"
+     "text": "1.5.6"
     },
     {
      "class": "DepictionTableTextView",
@@ -88,6 +88,15 @@
    "tabname": "Changelog",
    "class": "DepictionStackView",
    "views": [
+    {
+     "class": "DepictionSubheaderView",
+     "title": "1.5.6",
+     "useBoldText": true
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "- Themes page: Solid Glass's \"Light\" theme is listed as **Default**, and the no-theme row is now **Original Icons** (Apple's own)."
+    },
     {
      "class": "DepictionSubheaderView",
      "title": "1.5.5",
