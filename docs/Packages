@@ -1,17 +1,17 @@
 Package: com.okasi.okasikit
-Version: 1.1.0
+Version: 1.2.0
 Architecture: iphoneos-arm64
 Maintainer: okasi
-Installed-Size: 11028
+Installed-Size: 11108
 Depends: firmware (>= 15.0), mobilesubstrate, preferenceloader, com.opa334.altlist, python3
 Conflicts: com.eolnmsuk.antidarksword, dev.mineek.appstoretroller
 Replaces: com.eolnmsuk.antidarksword
 Provides: com.eolnmsuk.antidarksword
-Filename: debs/com.okasi.okasikit_1.1.0_iphoneos-arm64.deb
-Size: 7414830
-MD5sum: afb6db415aa66f9d92e810d480630546
-SHA1: 64b5f413aa0f9b064d5bae7912da70c7f42a5c98
-SHA256: 690b08238ba29b992418e5f336a813a28cf72c0c3491ff2eaa6663842ccab639
+Filename: debs/com.okasi.okasikit_1.2.0_iphoneos-arm64.deb
+Size: 7442804
+MD5sum: 08e3b0381a1748c2bb8d36e7b09264bc
+SHA1: b2e1316ad75debefe9eb186021456ce9e323da14
+SHA256: cfd51951808b30f1bdf263638fa295be60d0d476fd852d214d140d9dfdb9c829
 Section: Tweaks
 Homepage: https://github.com/okasi/repo
 Description: AntiDarkSword exploit mitigation, Personal Hotspot keep-awake and VPN sharing, OTA badge and update blocking, background-service trimming, newer-iOS App Store downloads (MuffinStore) and per-app data containers, in one package.

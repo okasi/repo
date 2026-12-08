@@ -23,4 +23,5 @@ internal-stage::
 	$(ECHO_NOTHING)mkdir -p $(JB)/usr/local/bin$(ECHO_END)
 	$(ECHO_NOTHING)for f in hotspot keepawake socksd hshold; do install -m 755 $(HS)/$$f.py $(JB)/usr/local/bin/$$f.py; done$(ECHO_END)
 	$(ECHO_NOTHING)install -m 755 $(HS)/pftun/pftun-vpnid $(JB)/usr/local/bin/pftun-vpnid$(ECHO_END)
-	$(ECHO_NOTHING)if [ -d $(ADS_STAGE) ]; then rsync -a $(ADS_STAGE)/var/jb/ $(JB)/; else echo "AntiDarkSword stage missing: run scripts/build.sh" >&2; exit 1; fi$(ECHO_END)
+	$(ECHO_NOTHING)if [ -d $(ADS_STAGE) ]; then rsync -a $(ADS_STAGE)/var/jb/ $(JB)/ \
+		&& rm -f $(JB)/Library/PreferenceLoader/Preferences/AntiDarkSword.plist; else echo "AntiDarkSword stage missing: run scripts/build.sh" >&2; exit 1; fi$(ECHO_END)

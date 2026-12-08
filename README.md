@@ -34,7 +34,9 @@ https://okasi.github.io/repo/
 
 and install **OkasiKit**. It replaces a standalone AntiDarkSword install automatically. If you set up ios-hotspot-vpn-keepalive by hand before, OkasiKit takes over its daemons (`com.mali.*` are removed, `com.okasi.okasikit.*` replace them).
 
-Settings are under **Settings → OkasiKit**. AntiDarkSword keeps its own **Settings → AntiDarkSword** pane.
+Everything is in one pane, **Settings → OkasiKit**: a header showing what's on, then a page per area (Security is AntiDarkSword's own pane, shown inside OkasiKit). Pages can be opened directly with `prefs:root=OkasiKit&path=security|hotspot|update|appstore|containers|performance`.
+
+![OkasiKit settings](docs/screenshots/root.jpg)
 
 ## Features in detail
 
@@ -113,16 +115,17 @@ This builds the vendored AntiDarkSword with its own build system, builds OkasiKi
 ### Layout
 
 ```
-Shared/                 settings + container state helpers used by every component
+Shared/                 settings + container state helpers used by every component; OKLogo.h draws the logo
 Tweaks/OKSystem/        SpringBoard (Containers menu, badge), Settings (badge), appstored (version spoof), installd (min-OS bypass)
 Tweaks/OKContainers/    containermanagerd hook (container redirect)
 Tweaks/OKApp/           in-app: container HOME, version reporting (opt-in)
 Tools/okctl/            root daemon: hotspot daemons, system services, containers
 Tools/hotspot/          builds pftun and misctl from the vendored sources
-Prefs/                  Settings pane
+Prefs/                  Settings pane: OKRootListController (list + status), OKHeroView (header), one plist per page
 vendor/AntiDarkSword/   upstream 6fe6a2c (GPL-3.0), unmodified
 vendor/hotspot-vpn-keepalive/  upstream f8283b9 (MIT); pftun-vpnid patched for iOS 16's networkextension.plist layout
 vendor/MuffinStore/     upstream 0f980c3 (GPL-3.0); bundle id and Makefile changed
+scripts/render-icons.c  renders the pane and repo icons from Shared/OKLogo.h
 docs/                   Sileo/Cydia repo (GitHub Pages)
 ```
 

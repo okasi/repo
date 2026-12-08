@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Keeps the phone and the hotspot awake, and stops locked iPhone/iPad clients from dropping off (they must be Wi‑Fi‑sync paired with a computer).</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>hotspotKeepAwake</string>
+			<key>label</key>
+			<string>Keep Hotspot Awake</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Sends every hotspot client through this phone's VPN app (any WireGuard / IKEv2 / NEPacketTunnel VPN). Turning it off removes the routing rules at once.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>hotspotVPN</string>
+			<key>label</key>
+			<string>Share VPN with Hotspot</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>A SOCKS5/HTTP proxy for hotspot clients on port 1080. Only useful without VPN sharing.</string>
+			<key>label</key>
+			<string>Advanced</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>hotspotProxy</string>
+			<key>label</key>
+			<string>SOCKS/HTTP Proxy</string>
+		</dict>
+	</array>
+</dict>
+</plist>
