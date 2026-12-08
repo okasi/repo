@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Kept apps keep running when you leave them or lock the phone, as if they were still open: music, timers, downloads and connections carry on. This uses more battery. Add an app from its icon menu: long-press → Keep Running.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>keepAliveEnabled</string>
+			<key>label</key>
+			<string>Keep Apps Running</string>
+		</dict>
+	</array>
+	<key>title</key>
+	<string>KeepRunning</string>
+</dict>
+</plist>

@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Filza is a full file manager for the whole file system. It’s closed source, so OkasiKit can’t include it; this opens it in Sileo.</string>
+			<key>label</key>
+			<string>Files</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>getFilza</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Get Filza File Manager</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Solid Glass gives icons, Settings and the status bar a Liquid Glass look. It’s a theme, applied with SnowBoard or Anemone.</string>
+			<key>label</key>
+			<string>Theme</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>getSolidGlass</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Add Solid Glass Repo</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>PoomSmart’s SFSymbols adds newer SF Symbols to this iOS, which some tweaks need. It uses Apple’s symbol files, so OkasiKit can’t bundle it.</string>
+			<key>label</key>
+			<string>Symbols</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>getSFSymbols</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Add PoomSmart’s Repo</string>
+		</dict>
+	</array>
+	<key>title</key>
+	<string>Extras</string>
+</dict>
+</plist>

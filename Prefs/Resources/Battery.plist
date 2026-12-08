@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Charging pauses at the limit and starts again 5% below it, while the phone keeps running from the charger. Some batteries take up to two minutes to react, so the level can pass the limit by a few percent.</string>
+			<key>label</key>
+			<string>Charging</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>chargeLimitEnabled</string>
+			<key>label</key>
+			<string>Limit Charging</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSliderCell</string>
+			<key>default</key>
+			<integer>80</integer>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>isSegmented</key>
+			<true/>
+			<key>key</key>
+			<string>chargeLimit</string>
+			<key>max</key>
+			<integer>100</integer>
+			<key>min</key>
+			<integer>50</integer>
+			<key>segmentCount</key>
+			<integer>10</integer>
+			<key>showValue</key>
+			<false/>
+		</dict>
+	</array>
+	<key>title</key>
+	<string>Battery</string>
+</dict>
+</plist>

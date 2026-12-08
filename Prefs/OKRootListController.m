@@ -3,6 +3,7 @@
 #import "OKUI.h"
 #import "OKHeroView.h"
 #import "../Shared/OKContainersState.h"
+#include <notify.h>
 
 #define ADS_BUNDLE @"/var/jb/Library/PreferenceBundles/AntiDarkSwordPrefs.bundle"
 
@@ -32,12 +33,37 @@ static NSDictionary<NSString *, OKSection *> *OKSections(void) {
                                       blurb:@"Several independent copies of an app's data, one long-press away."],
             @"performance": [OKSection title:@"Performance" subtitle:@"Trim background services" symbol:@"speedometer" color:0x8E83FF color2:0x5643E0 plist:@"Performance"
                                        blurb:@"Stop background diagnostics and indexing for a snappier, cooler phone."],
+            @"keeprunning": [OKSection title:@"Keep Running" subtitle:@"Apps that never suspend" symbol:@"infinity" color:0x4FE3D0 color2:0x0FA3B1 plist:@"KeepRunning"
+                                       blurb:@"Chosen apps stay alive in the background, even with the phone locked."],
+            @"animations": [OKSection title:@"Animations" subtitle:@"Speed · TV lock · pop-outs" symbol:@"wand.and.stars" color:0xFF8AD8 color2:0xC23BD4 plist:@"Animations"
+                                      blurb:@"Snappier SpringBoard, an old-TV lock, and iOS 18 button pop-outs."],
+            @"notifications": [OKSection title:@"Notifications" subtitle:@"App-coloured banners" symbol:@"bell.badge.fill" color:0xFF8A65 color2:0xF0413A plist:@"Notifications"
+                                         blurb:@"Banners and Lock Screen notifications wear their app's colours."],
+            @"controlcenter": [OKSection title:@"Control Center" subtitle:@"Real Wi-Fi & Bluetooth off" symbol:@"switch.2" color:0x7FA8FF color2:0x3D5AFE plist:@"ControlCenter"
+                                         blurb:@"Make the Wi-Fi and Bluetooth buttons actually switch the radios off."],
+            @"battery": [OKSection title:@"Battery" subtitle:@"Charge limit" symbol:@"battery.75" color:0xB4F05A color2:0x34C759 plist:@"Battery"
+                                   blurb:@"Stop charging at a level you choose, to keep the battery healthy for longer."],
+            @"cleanup": [OKSection title:@"Clean Up" subtitle:@"Caches · logs · leftovers" symbol:@"sparkles" color:0x6FD8FF color2:0x1E9BEF plist:@"CleanUp"
+                                   blurb:@"Clear caches, crash logs and leftover downloads in one tap."],
+            @"extras": [OKSection title:@"Recommended" subtitle:@"Filza · Solid Glass · SFSymbols" symbol:@"star.fill" color:0xFFD54F color2:0xFFA000 plist:@"Extras"
+                                  blurb:@"Great companions OkasiKit can't include, one tap away in Sileo."],
         };
     });
     return d;
 }
 
-static NSArray<NSString *> *OKSectionOrder(void) { return @[ @"security", @"hotspot", @"update", @"appstore", @"containers", @"performance" ]; }
+// Root rows, grouped like Settings: protection & network, apps, look & feel, system, more.
+static NSArray<NSArray<NSString *> *> *OKSectionGroups(void) {
+    return @[ @[ @"security", @"hotspot", @"update" ],
+              @[ @"appstore", @"containers", @"keeprunning" ],
+              @[ @"animations", @"notifications", @"controlcenter" ],
+              @[ @"battery", @"performance", @"cleanup" ],
+              @[ @"extras" ] ];
+}
+
+static NSString *OKBytes(unsigned long long b) {
+    return [NSByteCountFormatter stringFromByteCount:(long long)b countStyle:NSByteCountFormatterCountStyleFile];
+}
 
 #pragma mark - Root
 
@@ -59,21 +85,22 @@ static NSArray<NSString *> *OKSectionOrder(void) { return @[ @"security", @"hots
 - (NSArray *)specifiers {
     if (_specifiers) return _specifiers;
     NSMutableArray *specs = [NSMutableArray array];
-    [specs addObject:[PSSpecifier groupSpecifierWithName:nil]];
 
     // AntiDarkSword keeps its own pane (and code); it is reached from here only.
     Class ads = nil;
     NSBundle *adsBundle = [NSBundle bundleWithPath:ADS_BUNDLE];
     if ([adsBundle load]) ads = adsBundle.principalClass ?: NSClassFromString(@"AntiDarkSwordPrefsRootListController");
-    if (ads) [specs addObject:[self linkFor:@"security" detail:ads]];
 
-    for (NSString *sid in OKSectionOrder()) {
-        if ([sid isEqual:@"security"]) continue;
-        [specs addObject:[self linkFor:sid detail:[OKSectionController class]]];
+    for (NSArray *group in OKSectionGroups()) {
+        [specs addObject:[PSSpecifier groupSpecifierWithName:nil]];
+        for (NSString *sid in group) {
+            if ([sid isEqual:@"security"]) { if (ads) [specs addObject:[self linkFor:sid detail:ads]]; continue; }
+            [specs addObject:[self linkFor:sid detail:[OKSectionController class]]];
+        }
     }
 
     PSSpecifier *about = [PSSpecifier groupSpecifierWithName:nil];
-    [about setProperty:[NSString stringWithFormat:@"OkasiKit %s by okasi · GPL-3.0\n\nAntiDarkSword by EolnMsuk · ios-hotspot-vpn-keepalive by maliv2 · MuffinStore by mineek · version spoof idea from appstoretroller · service list from flylarb/iOS-Performance-Tweaks · Containers inspired by Crane (opa334).", OK_VERSION] forKey:@"footerText"];
+    [about setProperty:[NSString stringWithFormat:@"OkasiKit %s by okasi · GPL-3.0\n\nAntiDarkSword by EolnMsuk · ios-hotspot-vpn-keepalive by maliv2 · MuffinStore by mineek · version spoof idea from appstoretroller · service list from flylarb/iOS-Performance-Tweaks · Containers inspired by Crane (opa334) · Animations, Keep Running, Notifications, Control Center, Battery and Clean Up are OkasiKit's own takes on Speedster, TVLock, PopOutButtons, Immortalizer, Velvet, RealCC, ChargeLimiter and iCleaner.", OK_VERSION] forKey:@"footerText"];
     [about setProperty:@1 forKey:@"footerAlignment"];
     [specs addObject:about];
 
@@ -115,6 +142,23 @@ static NSArray<NSString *> *OKSectionOrder(void) { return @[ @"security", @"hots
         for (NSString *l in OKPerfServices()) { id v = p[[@"perf." stringByAppendingString:l]]; if (!v || [v boolValue]) n++; }
         return [NSString stringWithFormat:@"%lu Trimmed", (unsigned long)n];
     }
+    if ([sid isEqual:@"keeprunning"]) {
+        NSUInteger n = [p[@"keepAliveApps"] isKindOfClass:NSArray.class] ? [p[@"keepAliveApps"] count] : 0;
+        return !OKBool(p, @"keepAliveEnabled") ? @"Off" : n ? [NSString stringWithFormat:@"%lu App%@", (unsigned long)n, n == 1 ? @"" : @"s"] : @"None";
+    }
+    if ([sid isEqual:@"animations"]) {
+        double sp = [p[@"animSpeed"] doubleValue];
+        NSUInteger fx = OKBool(p, @"tvLock") + OKBool(p, @"popOutButtons") + OKBool(p, @"animNoFlyIn") + OKBool(p, @"animNoJiggle");
+        if (sp > 1.01) return [NSString stringWithFormat:@"%@×", @(sp)];
+        return fx ? @"On" : @"Off";
+    }
+    if ([sid isEqual:@"notifications"]) return OKBool(p, @"bannerTint") ? @"Tinted" : @"Off";
+    if ([sid isEqual:@"controlcenter"]) return OKBool(p, @"ccWifiOff") || OKBool(p, @"ccBluetoothOff") ? @"On" : @"Off";
+    if ([sid isEqual:@"battery"]) return OKBool(p, @"chargeLimitEnabled") ? [NSString stringWithFormat:@"%ld%%", (long)(OKInt(p, @"chargeLimit") ?: 80)] : @"Off";
+    if ([sid isEqual:@"cleanup"]) {
+        NSDictionary *c = [NSDictionary dictionaryWithContentsOfFile:OK_CLEAN_PATH];
+        return c ? [NSString stringWithFormat:@"%@ Freed", OKBytes([c[@"bytes"] unsignedLongLongValue])] : nil;
+    }
     return nil;
 }
 
@@ -148,18 +192,24 @@ static NSArray<NSString *> *OKSectionOrder(void) { return @[ @"security", @"hots
 - (NSArray<OKChip *> *)chips {
     NSDictionary *p = OKReadPrefs();
     NSDictionary *S = OKSections();
+    NSMutableDictionary *on = [p mutableCopy];
+    on[@"_fast"] = @([p[@"animSpeed"] doubleValue] > 1.01);
+    on[@"_kept"] = @(OKBool(p, @"keepAliveEnabled") && [p[@"keepAliveApps"] isKindOfClass:NSArray.class] && [p[@"keepAliveApps"] count] > 0);
     NSArray *defs = @[
         @[ @"Hotspot", @"personalhotspot", @"hotspotKeepAwake", @"hotspot" ],
         @[ @"VPN Share", @"lock.shield.fill", @"hotspotVPN", @"hotspot" ],
         @[ @"OTA Blocked", @"nosign", @"blockOTA", @"update" ],
         @[ @"Newer Apps", @"arrow.down.app.fill", @"allowNewerApps", @"appstore" ],
         @[ @"Containers", @"square.stack.3d.up.fill", @"containersEnabled", @"containers" ],
+        @[ @"Kept Alive", @"infinity", @"_kept", @"keeprunning" ],
+        @[ @"Fast Motion", @"hare.fill", @"_fast", @"animations" ],
+        @[ @"Charge Limit", @"battery.75", @"chargeLimitEnabled", @"battery" ],
         @[ @"Trimmed", @"bolt.fill", @"perfEnabled", @"performance" ],
     ];
     NSMutableArray *chips = [NSMutableArray array];
     for (NSArray *d in defs) {
         OKChip *c = [OKChip new];
-        c.title = d[0]; c.symbol = d[1]; c.on = OKBool(p, d[2]);
+        c.title = d[0]; c.symbol = d[1]; c.on = OKBool(on, d[2]);
         c.tint = [((OKSection *)S[d[3]]).color colorWithAlphaComponent:1];
         [chips addObject:c];
     }
@@ -260,7 +310,44 @@ static NSArray<NSString *> *OKSectionOrder(void) { return @[ @"security", @"hots
 - (NSArray *)specifiers {
     if (_specifiers) return _specifiers;
     NSMutableArray *specs = [[self loadSpecifiersFromPlistName:self.section.plist target:self] mutableCopy] ?: [NSMutableArray array];
-    if ([self.section.plist isEqual:@"Containers"]) [specs addObjectsFromArray:[self containerRows]];
+    NSString *plist = self.section.plist;
+    if ([plist isEqual:@"Containers"]) [specs addObjectsFromArray:[self containerRows]];
+    if ([plist isEqual:@"KeepRunning"]) [specs addObjectsFromArray:[self keepRows]];
+    if ([plist isEqual:@"Battery"]) [specs addObjectsFromArray:[self batteryRows]];
+    if ([plist isEqual:@"CleanUp"]) [specs addObjectsFromArray:[self cleanRows]];
+    // Controls that only matter while their master switch is on.
+    NSDictionary *deps = @{ @"chargeLimit": @"chargeLimitEnabled", @"bannerTintStrength": @"bannerTint", @"bannerBorder": @"bannerTint" };
+    NSDictionary *prefs = OKReadPrefs();
+    for (PSSpecifier *s in specs) {
+        NSString *master = deps[[s propertyForKey:@"key"] ?: @""];
+        if (master) [s setProperty:@(OKBool(prefs, master)) forKey:@"enabled"];
+    }
+    // Features SpringBoard couldn't hook on this iOS version (it records the ones it could).
+    NSDictionary *feat = [NSDictionary dictionaryWithContentsOfFile:OK_FEATURES_PATH];
+    if (feat) {
+        NSDictionary *need = @{ @"animSpeed": @"speed", @"animNoFlyIn": @"flyIn", @"animNoJiggle": @"jiggle", @"tvLock": @"tvLock",
+                                @"popOutButtons": @"popOut", @"keepAliveEnabled": @"keepAlive", @"bannerTint": @"banners",
+                                @"bannerBorder": @"banners", @"bannerTintStrength": @"banners", @"ccWifiOff": @"ccWifi", @"ccBluetoothOff": @"ccBluetooth" };
+        NSMutableArray *missing = [NSMutableArray array];
+        for (PSSpecifier *s in specs) {
+            NSString *f = need[[s propertyForKey:@"key"] ?: @""];
+            if (!f || [feat[f] boolValue]) continue;
+            [s setProperty:@NO forKey:@"enabled"];
+            if (s.name.length) [missing addObject:s.name];
+        }
+        if (missing.count) {
+            PSSpecifier *g = [PSSpecifier groupSpecifierWithName:nil];
+            [g setProperty:[NSString stringWithFormat:@"Not available on iOS %@ yet: %@.", feat[@"ios"] ?: UIDevice.currentDevice.systemVersion,
+                            [missing componentsJoinedByString:@", "]] forKey:@"footerText"];
+            [specs addObject:g];
+        }
+    }
+    if ([plist isEqual:@"Battery"]) {
+        // The slider has no room for its value; show it as its own row above.
+        NSUInteger i = [specs indexOfObjectPassingTest:^BOOL(PSSpecifier *s, NSUInteger idx, BOOL *stop) { return [[s propertyForKey:@"key"] isEqual:@"chargeLimit"]; }];
+        if (i != NSNotFound)
+            [specs insertObject:[self valueRow:@"Stop At" value:[NSString stringWithFormat:@"%ld%%", (long)(OKInt(prefs, @"chargeLimit") ?: 80)]] atIndex:i];
+    }
     if ([self.section.plist isEqual:@"Performance"]) {
         // The per-service switches only matter while trimming is on.
         BOOL on = OKBool(OKReadPrefs(), @"perfEnabled");
@@ -298,9 +385,116 @@ static NSArray<NSString *> *OKSectionOrder(void) { return @[ @"security", @"hots
 
 - (id)valueFor:(PSSpecifier *)s { return [s propertyForKey:@"okValue"]; }
 
+- (PSSpecifier *)valueRow:(NSString *)title value:(NSString *)value {
+    PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:title target:self set:nil get:@selector(valueFor:) detail:nil cell:PSTitleValueCell edit:nil];
+    [s setProperty:value ?: @"—" forKey:@"okValue"];
+    return s;
+}
+
+// Keep Running page: one switch per kept app (they're added from the icon menu).
+- (NSArray *)keepRows {
+    NSDictionary *p = OKReadPrefs();
+    NSArray *apps = [p[@"keepAliveApps"] isKindOfClass:NSArray.class] ? p[@"keepAliveApps"] : @[];
+    PSSpecifier *g = [PSSpecifier groupSpecifierWithName:@"Apps"];
+    if (!apps.count) [g setProperty:@"No apps yet. Long-press an app's icon and choose Keep Running." forKey:@"footerText"];
+    NSMutableArray *rows = [NSMutableArray arrayWithObject:g];
+    for (NSString *bid in apps) {
+        NSString *name = [(LSApplicationProxy *)[NSClassFromString(@"LSApplicationProxy") applicationProxyForIdentifier:bid] localizedName] ?: bid;
+        PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:name target:self set:@selector(setKept:specifier:) get:@selector(kept:) detail:nil cell:PSSwitchCell edit:nil];
+        [s setProperty:bid forKey:@"okApp"];
+        [rows addObject:s];
+    }
+    return rows;
+}
+
+- (id)kept:(PSSpecifier *)s {
+    NSArray *apps = OKReadPrefs()[@"keepAliveApps"];
+    return @([apps isKindOfClass:NSArray.class] && [apps containsObject:[s propertyForKey:@"okApp"]]);
+}
+
+- (void)setKept:(id)value specifier:(PSSpecifier *)s {
+    NSArray *cur = OKReadPrefs()[@"keepAliveApps"];
+    NSMutableArray *apps = [([cur isKindOfClass:NSArray.class] ? cur : @[]) mutableCopy];
+    NSString *bid = [s propertyForKey:@"okApp"];
+    [apps removeObject:bid];
+    if ([value boolValue]) [apps addObject:bid];
+    OKWriteSetting(@"keepAliveApps", apps);
+    notify_post(OK_NOTIFY_APPLY);
+}
+
+// Battery page: live numbers from okctl.
+- (NSArray *)batteryRows {
+    NSDictionary *b = [NSDictionary dictionaryWithContentsOfFile:OK_BATTERY_PATH];
+    if (!b) return @[];
+    NSString *state = [b[@"paused"] boolValue] ? @"Paused at Limit" : [b[@"charging"] boolValue] ? @"Charging" : [b[@"plugged"] boolValue] ? @"Not Charging" : @"On Battery";
+    return @[ [PSSpecifier groupSpecifierWithName:@"Now"],
+              [self valueRow:@"Level" value:[NSString stringWithFormat:@"%@%%", b[@"level"]]],
+              [self valueRow:@"Status" value:state],
+              [self valueRow:@"Temperature" value:[NSString stringWithFormat:@"%.1f °C", [b[@"temperature"] doubleValue]]],
+              [self valueRow:@"Charge Cycles" value:[b[@"cycles"] description]] ];
+}
+
+- (NSArray *)cleanRows {
+    NSDictionary *c = [NSDictionary dictionaryWithContentsOfFile:OK_CLEAN_PATH];
+    if (!c) return @[];
+    NSString *when = [NSDateFormatter localizedStringFromDate:c[@"date"] dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterShortStyle];
+    return @[ [PSSpecifier groupSpecifierWithName:@"Last Clean"],
+              [self valueRow:@"Freed" value:OKBytes([c[@"bytes"] unsignedLongLongValue])],
+              [self valueRow:@"When" value:when] ];
+}
+
+- (void)cleanNow {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Cleaning…" message:@"\n" preferredStyle:UIAlertControllerStyleAlert];
+    UIActivityIndicatorView *spin = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    spin.translatesAutoresizingMaskIntoConstraints = NO;
+    [spin startAnimating];
+    [a.view addSubview:spin];
+    [NSLayoutConstraint activateConstraints:@[ [spin.centerXAnchor constraintEqualToAnchor:a.view.centerXAnchor],
+                                               [spin.bottomAnchor constraintEqualToAnchor:a.view.bottomAnchor constant:-20] ]];
+    __block int token = 0;
+    __block BOOL done = NO;
+    __weak typeof(self) weakSelf = self;
+    void (^finish)(BOOL) = ^(BOOL ok) {
+        if (done) return;
+        done = YES;
+        notify_cancel(token);
+        [a dismissViewControllerAnimated:YES completion:^{
+            NSDictionary *c = [NSDictionary dictionaryWithContentsOfFile:OK_CLEAN_PATH];
+            NSString *msg = ok ? [NSString stringWithFormat:@"Freed %@ from %@ items.", OKBytes([c[@"bytes"] unsignedLongLongValue]), c[@"items"]]
+                               : @"OkasiKit's helper didn't answer. Try again after a respring.";
+            UIAlertController *r = [UIAlertController alertControllerWithTitle:ok ? @"All Clean" : @"Clean Up Failed" message:msg preferredStyle:UIAlertControllerStyleAlert];
+            [r addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+            [weakSelf presentViewController:r animated:YES completion:nil];
+            [weakSelf reloadSpecifiers];
+        }];
+    };
+    [self presentViewController:a animated:YES completion:^{
+        notify_register_dispatch(OK_NOTIFY_CLEAN_DONE, &token, dispatch_get_main_queue(), ^(int t) { finish(YES); });
+        notify_post(OK_NOTIFY_CLEAN);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 90 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ finish(NO); });
+    }];
+}
+
+- (void)openSileo:(NSString *)url {
+    [[UIApplication sharedApplication] openURL:[NSURL URLWithString:url] options:@{} completionHandler:nil];
+}
+- (void)previewTV { notify_post("com.okasi.okasikit/preview-tv"); }
+- (void)previewPopOut { notify_post("com.okasi.okasikit/preview-popout"); }
+- (void)getFilza { [self openSileo:@"sileo://package/com.tigisoftware.filza"]; }
+- (void)getSolidGlass { [self openSileo:@"sileo://source/https://ivintagelover.github.io/repo/"]; }
+- (void)getSFSymbols { [self openSileo:@"sileo://source/https://poomsmart.github.io/repo/"]; }
+
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
     [super setPreferenceValue:value specifier:specifier];
-    if ([[specifier propertyForKey:@"key"] isEqual:@"perfEnabled"]) [self reloadSpecifiers];
+    NSString *key = [specifier propertyForKey:@"key"];
+    if ([key isEqual:@"perfEnabled"] || [key isEqual:@"chargeLimitEnabled"] || [key isEqual:@"bannerTint"]) [self reloadSpecifiers];
+    if ([key isEqual:@"chargeLimit"]) {
+        // Sliders report every step; keep whole numbers and refresh the "Stop At" row.
+        OKWriteSetting(key, @(lround([value doubleValue])));
+        [self reloadSpecifiers];
+    }
+    if ([key hasPrefix:@"chargeLimit"])   // okctl rewrites battery.plist; show the new state
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self reloadSpecifiers]; });
 }
 
 - (void)viewDidLoad {

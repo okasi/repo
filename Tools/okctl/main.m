@@ -4,7 +4,9 @@
 //   - performance and OTA system services (non-persistent launchctl unload)
 //   - per-app data containers (creates/destroys the backing MCM containers)
 //
-// usage: okctl daemon | apply | containers | teardown | status | set <key> <value>
+//   - charge limit (pauses charging at a level) and Clean Up
+//
+// usage: okctl daemon | apply | containers | teardown | status | clean | battery | set <key> <value>
 
 #import <Foundation/Foundation.h>
 #import <os/log.h>
@@ -205,12 +207,175 @@ static void OKProcessContainers(BOOL flushPrefs) {
     notify_post(OK_NOTIFY_CONT_CHANGED);
 }
 
+#pragma mark - Battery (charge limit)
+
+// IOKit, declared here because the SDK ships no IOKit headers for iOS.
+typedef mach_port_t io_object_t;
+typedef io_object_t io_service_t;
+typedef struct IONotificationPort *IONotificationPortRef;
+typedef void (*IOServiceInterestCallback)(void *refcon, io_service_t service, uint32_t messageType, void *messageArgument);
+extern const mach_port_t kIOMasterPortDefault;
+CFMutableDictionaryRef IOServiceMatching(const char *name);
+io_service_t IOServiceGetMatchingService(mach_port_t master, CFDictionaryRef matching);
+kern_return_t IORegistryEntrySetCFProperties(io_object_t entry, CFTypeRef properties);
+kern_return_t IORegistryEntryCreateCFProperties(io_object_t entry, CFMutableDictionaryRef *properties, CFAllocatorRef allocator, uint32_t options);
+IONotificationPortRef IONotificationPortCreate(mach_port_t master);
+void IONotificationPortSetDispatchQueue(IONotificationPortRef notify, dispatch_queue_t queue);
+kern_return_t IOServiceAddInterestNotification(IONotificationPortRef port, io_service_t service, const char *interestType,
+                                               IOServiceInterestCallback callback, void *refCon, io_object_t *notification);
+
+static io_service_t gBattery;
+static int gInhibited = -1;          // what we last told the battery: -1 unknown
+static CFAbsoluteTime gInhibitSetAt;
+static dispatch_source_t gBatteryTimer;
+
+static io_service_t OKBattery(void) {
+    if (!gBattery) gBattery = IOServiceGetMatchingService(kIOMasterPortDefault, IOServiceMatching("AppleSmartBattery"));
+    if (!gBattery) gBattery = IOServiceGetMatchingService(kIOMasterPortDefault, IOServiceMatching("IOPMPowerSource"));
+    return gBattery;
+}
+
+static NSDictionary *OKBatteryProps(void) {
+    CFMutableDictionaryRef d = NULL;
+    if (!OKBattery() || IORegistryEntryCreateCFProperties(OKBattery(), &d, kCFAllocatorDefault, 0) != KERN_SUCCESS || !d) return nil;
+    return (__bridge_transfer NSDictionary *)d;
+}
+
+// PredictiveChargingInhibit is the switch iOS's own Optimised Charging uses to
+// hold at 80%; it pauses charging while the phone keeps running on the charger.
+static void OKBatteryInhibit(BOOL inhibit) {
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    // Re-assert now and then: some batteries forget it after a replug.
+    if (gInhibited == inhibit && now - gInhibitSetAt < 60) return;
+    NSDictionary *d = @{ @"IsCharging": @YES, @"PredictiveChargingInhibit": @(inhibit) };
+    kern_return_t kr = OKBattery() ? IORegistryEntrySetCFProperties(OKBattery(), (__bridge CFTypeRef)d) : KERN_FAILURE;
+    if (gInhibited != inhibit) OKLog(@"charging %@ (kr=%d)", inhibit ? @"paused at limit" : @"allowed", kr);
+    gInhibited = inhibit;
+    gInhibitSetAt = now;
+}
+
+static void OKApplyBattery(NSDictionary *prefs, BOOL teardown) {
+    NSDictionary *b = OKBatteryProps();
+    if (!b) return;
+    int level = [b[@"CurrentCapacity"] intValue];
+    BOOL enabled = !teardown && OKBool(prefs, @"chargeLimitEnabled");
+    int limit = (int)MIN(100, MAX(50, OKInt(prefs, @"chargeLimit") ?: 80));
+    if (!enabled || limit >= 100 || level <= 5) {
+        if (gInhibited != 0) OKBatteryInhibit(NO);
+    } else if (level >= limit) {
+        OKBatteryInhibit(YES);
+    } else if (level <= limit - 5 || gInhibited != 1) {
+        OKBatteryInhibit(NO);   // charge back up to the limit
+    }
+    // What the Battery page shows.
+    BOOL plugged = [b[@"ExternalConnected"] boolValue];
+    NSDictionary *status = @{
+        @"level": @(level),
+        @"plugged": @(plugged),
+        @"charging": @([b[@"IsCharging"] boolValue] && plugged && gInhibited != 1),
+        @"paused": @(enabled && gInhibited == 1 && plugged),
+        @"temperature": @([b[@"Temperature"] doubleValue] / 100.0),
+        @"cycles": b[@"CycleCount"] ?: @0,
+        @"updated": [NSDate date],
+    };
+    if (![status isEqualToDictionary:[NSDictionary dictionaryWithContentsOfFile:OK_BATTERY_PATH]]) {
+        [[NSFileManager defaultManager] createDirectoryAtPath:OK_CONTAINERS_DIR withIntermediateDirectories:YES attributes:nil error:nil];
+        [status writeToFile:OK_BATTERY_PATH atomically:YES];
+        chown(OK_BATTERY_PATH.fileSystemRepresentation, 501, 501);
+    }
+}
+
+static void OKBatteryChanged(void *refcon, io_service_t service, uint32_t type, void *arg) {
+    @autoreleasepool { OKApplyBattery(OKReadPrefs(), NO); }
+}
+
+// Re-check whenever the battery reports a change (level, plug, charging), and
+// once a minute in case a change goes unreported.
+static void OKWatchBattery(dispatch_queue_t q) {
+    if (!OKBattery()) { OKLog(@"no battery service; charge limit unavailable"); return; }
+    IONotificationPortRef port = IONotificationPortCreate(kIOMasterPortDefault);
+    IONotificationPortSetDispatchQueue(port, q);
+    io_object_t note;
+    IOServiceAddInterestNotification(port, OKBattery(), "IOGeneralInterest", OKBatteryChanged, NULL, &note);
+    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC), 60 * NSEC_PER_SEC, 5 * NSEC_PER_SEC);
+    dispatch_source_set_event_handler(t, ^{ @autoreleasepool { OKApplyBattery(OKReadPrefs(), NO); } });
+    dispatch_resume(t);
+    gBatteryTimer = t;
+}
+
+#pragma mark - Clean Up
+
+static unsigned long long OKSizeOf(NSString *path) {
+    struct stat st;
+    if (lstat(path.fileSystemRepresentation, &st) != 0) return 0;
+    if (!S_ISDIR(st.st_mode)) return (unsigned long long)st.st_blocks * 512;
+    unsigned long long total = 0;
+    NSDirectoryEnumerator *e = [[NSFileManager defaultManager] enumeratorAtURL:[NSURL fileURLWithPath:path]
+        includingPropertiesForKeys:@[ NSURLTotalFileAllocatedSizeKey ] options:0 errorHandler:nil];
+    for (NSURL *u in e) {
+        NSNumber *n = nil;
+        [u getResourceValue:&n forKey:NSURLTotalFileAllocatedSizeKey error:nil];
+        total += n.unsignedLongLongValue;
+    }
+    return total;
+}
+
+// Remove what's inside `dir` (not `dir` itself) that nobody touched within
+// `age` seconds, so files an app is using right now stay put.
+static unsigned long long OKEmpty(NSString *dir, NSTimeInterval age, NSString *onlyExt, NSUInteger *count) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    unsigned long long freed = 0;
+    NSDate *cutoff = [NSDate dateWithTimeIntervalSinceNow:-age];
+    for (NSString *name in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+        if (onlyExt && ![name.pathExtension isEqualToString:onlyExt]) continue;
+        NSString *p = [dir stringByAppendingPathComponent:name];
+        NSDate *m = [fm attributesOfItemAtPath:p error:nil].fileModificationDate;
+        if (!m || [m compare:cutoff] == NSOrderedDescending) continue;
+        unsigned long long size = OKSizeOf(p);
+        if ([fm removeItemAtPath:p error:nil]) { freed += size; (*count)++; }
+    }
+    return freed;
+}
+
+static void OKClean(void) {
+    NSDictionary *prefs = OKReadPrefs();
+    NSFileManager *fm = [NSFileManager defaultManager];
+    unsigned long long freed = 0;
+    NSUInteger items = 0;
+    const NSTimeInterval recent = 10 * 60;
+    if (OKBool(prefs, @"cleanAppCaches")) {
+        for (NSString *base in @[ @"/var/mobile/Containers/Data/Application", @"/var/mobile/Containers/Data/PluginKitPlugin" ])
+            for (NSString *uuid in [fm contentsOfDirectoryAtPath:base error:nil]) {
+                NSString *c = [base stringByAppendingPathComponent:uuid];
+                freed += OKEmpty([c stringByAppendingPathComponent:@"Library/Caches"], recent, nil, &items);
+                freed += OKEmpty([c stringByAppendingPathComponent:@"tmp"], recent, nil, &items);
+            }
+    }
+    if (OKBool(prefs, @"cleanLogs")) {
+        freed += OKEmpty(@"/var/mobile/Library/Logs/CrashReporter", 0, nil, &items);
+        freed += OKEmpty(@"/var/root/Library/Logs/CrashReporter", 0, nil, &items);
+    }
+    if (OKBool(prefs, @"cleanAptCache")) {
+        freed += OKEmpty(@"/var/jb/var/cache/apt/archives", 0, @"deb", &items);
+        freed += OKEmpty(@"/var/jb/var/cache/apt/archives/partial", 0, nil, &items);
+    }
+    if (OKBool(prefs, @"cleanTmp")) {
+        for (NSString *d in @[ @"/var/tmp", @"/var/mobile/tmp", @"/var/jb/tmp" ]) freed += OKEmpty(d, 60 * 60, nil, &items);
+    }
+    OKLog(@"clean: freed %llu bytes in %lu items", freed, (unsigned long)items);
+    [@{ @"bytes": @(freed), @"items": @(items), @"date": [NSDate date] } writeToFile:OK_CLEAN_PATH atomically:YES];
+    chown(OK_CLEAN_PATH.fileSystemRepresentation, 501, 501);
+    notify_post(OK_NOTIFY_CLEAN_DONE);
+}
+
 #pragma mark - Main
 
 static void OKApply(BOOL teardown) {
     NSDictionary *prefs = OKReadPrefs();
     OKApplyHotspot(prefs, teardown);
     OKApplyServices(prefs, teardown);
+    OKApplyBattery(prefs, teardown);
 }
 
 // okctl containers list|new|switch|delete: the same edits SpringBoard's menu
@@ -276,12 +441,14 @@ int main(int argc, char *argv[]) {
         if ([cmd isEqual:@"teardown"]) { OKApply(YES); return 0; }
         if ([cmd isEqual:@"containers"]) return OKContainersCLI(argc, argv);
         if ([cmd isEqual:@"set"]) return OKSetCLI(argc, argv);
+        if ([cmd isEqual:@"clean"]) { OKClean(); return 0; }
+        if ([cmd isEqual:@"battery"]) { OKApplyBattery(OKReadPrefs(), NO); printf("%s\n%s\n", OKBatteryProps().description.UTF8String, [NSDictionary dictionaryWithContentsOfFile:OK_BATTERY_PATH].description.UTF8String); return 0; }
         if ([cmd isEqual:@"status"]) {
             printf("prefs: %s\ncontainers: %s\nunloaded: %s\n", OKReadPrefs().description.UTF8String,
                    OKContainersLoad().description.UTF8String, [NSDictionary dictionaryWithContentsOfFile:UNLOADED_PATH].description.UTF8String);
             return 0;
         }
-        if (![cmd isEqual:@"daemon"]) { fprintf(stderr, "usage: okctl daemon | apply | teardown | status | set <key> <value> | containers [list|new|switch|delete]\n"); return 1; }
+        if (![cmd isEqual:@"daemon"]) { fprintf(stderr, "usage: okctl daemon | apply | teardown | status | clean | battery | set <key> <value> | containers [list|new|switch|delete]\n"); return 1; }
 
         OKLog(@"okctl daemon starting");
         // Settings from before the mirror existed.
@@ -296,6 +463,8 @@ int main(int argc, char *argv[]) {
         // the handlers queue behind it on q.
         notify_register_dispatch(OK_NOTIFY_APPLY, &token, q, ^(int t) { @autoreleasepool { OKApply(NO); } });
         notify_register_dispatch(OK_NOTIFY_CONT_REQUEST, &token, q, ^(int t) { @autoreleasepool { OKProcessContainers(YES); } });
+        notify_register_dispatch(OK_NOTIFY_CLEAN, &token, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^(int t) { @autoreleasepool { OKClean(); } });
+        OKWatchBattery(q);
         dispatch_sync(q, ^{ @autoreleasepool { OKApply(NO); OKProcessContainers(NO); } });
         dispatch_main();
     }

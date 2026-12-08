@@ -23,6 +23,11 @@
 #define OK_CONTAINERS_DIR       @"/var/jb/var/mobile/Library/OkasiKit"
 #define OK_CONTAINERS_PATH      @"/var/jb/var/mobile/Library/OkasiKit/containers.plist"
 #define OK_ALT_PREFIX           @"com.okasi.okasikit.container."
+#define OK_NOTIFY_CLEAN         "com.okasi.okasikit/clean"
+#define OK_NOTIFY_CLEAN_DONE    "com.okasi.okasikit/clean-done"
+#define OK_BATTERY_PATH         @"/var/jb/var/mobile/Library/OkasiKit/battery.plist"
+#define OK_FEATURES_PATH        @"/var/jb/var/mobile/Library/OkasiKit/features.plist"
+#define OK_CLEAN_PATH           @"/var/jb/var/mobile/Library/OkasiKit/clean.plist"
 #define OK_SETTINGS_PATH        @"/var/jb/var/mobile/Library/OkasiKit/settings.plist"
 
 // Defaults for every key. Anything not listed defaults to NO / nil.
@@ -39,6 +44,26 @@ static inline NSDictionary *OKDefaults(void) {
         @"allowNewerApps": @YES,
         @"spoofVersionInApps": @NO,
         @"containersEnabled": @YES,
+        // Look & feel (SpringBoard)
+        @"animSpeed": @1.0,             // 1, 1.5, 2, 3
+        @"animNoFlyIn": @NO,
+        @"animNoJiggle": @NO,
+        @"tvLock": @NO,
+        @"popOutButtons": @NO,
+        @"bannerTint": @NO,
+        @"bannerTintStrength": @0.35,
+        @"bannerBorder": @NO,
+        @"ccWifiOff": @NO,
+        @"ccBluetoothOff": @NO,
+        @"keepAliveEnabled": @YES,
+        @"keepAliveApps": @[],
+        // System (okctl)
+        @"chargeLimitEnabled": @NO,
+        @"chargeLimit": @80,
+        @"cleanAppCaches": @YES,
+        @"cleanLogs": @YES,
+        @"cleanAptCache": @YES,
+        @"cleanTmp": @YES,
     };
 }
 

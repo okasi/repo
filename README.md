@@ -10,6 +10,13 @@ One rootless jailbreak package, one Settings pane:
 | Performance | Optionally stops background diagnostics and indexing services | service list from [iOS-Performance-Tweaks](https://github.com/flylarb/iOS-Performance-Tweaks) |
 | Newer-iOS apps | Download any App Store version, report a newer iOS on those purchases, let apps that need a newer iOS install | [MuffinStore](https://github.com/mineek/MuffinStore) (vendored), idea from [appstoretroller](https://github.com/mineek/appstoretroller) |
 | Containers | Several separate copies of an app's data, switched from its icon menu | inspired by Crane (independent implementation) |
+| Keep Running | Chosen apps never suspend, even with the phone locked | own implementation of the idea behind Immortalizer |
+| Animations | Faster SpringBoard animations, skip the unlock icon fly-in, calm editing jiggle, old-TV lock animation, iOS 18-style button pop-outs | own implementations of the ideas behind Speedster, TVLock and PopOutButtons |
+| Notifications | Banners and Lock Screen notifications tinted with their app's icon colour | own implementation of the idea behind Velvet |
+| Control Center | Wi-Fi / Bluetooth buttons turn the radio fully off instead of "until tomorrow" | own implementation of the idea behind RealCC |
+| Battery | Pause charging at a chosen level | own implementation of the idea behind ChargeLimiter |
+| Clean Up | Clear app caches, crash logs, downloaded packages and old temporary files | own implementation of the idea behind iCleaner |
+| Recommended | Links to Filza, Solid Glass and PoomSmart's SFSymbols in Sileo (they can't be bundled) | — |
 
 ### Compatibility
 
@@ -34,9 +41,9 @@ https://okasi.github.io/repo/
 
 and install **OkasiKit**. It replaces a standalone AntiDarkSword install automatically. If you set up ios-hotspot-vpn-keepalive by hand before, OkasiKit takes over its daemons (`com.mali.*` are removed, `com.okasi.okasikit.*` replace them).
 
-Everything is in one pane, **Settings → OkasiKit**: a header showing what's on, then a page per area (Security is AntiDarkSword's own pane, shown inside OkasiKit). Pages can be opened directly with `prefs:root=OkasiKit&path=security|hotspot|update|appstore|containers|performance`.
+Everything is in one pane, **Settings → OkasiKit**: a header showing what's on, then a page per area (Security is AntiDarkSword's own pane, shown inside OkasiKit). Pages can be opened directly with `prefs:root=OkasiKit&path=<page>`, where the page is `security`, `hotspot`, `update`, `appstore`, `containers`, `keeprunning`, `animations`, `notifications`, `controlcenter`, `battery`, `performance`, `cleanup` or `extras`.
 
-![OkasiKit settings](docs/screenshots/root.jpg)
+![OkasiKit settings](docs/screenshots/root.jpg) ![OkasiKit sections](docs/screenshots/list.jpg)
 
 ## Features in detail
 
@@ -81,6 +88,38 @@ How it works: each extra container is a real MobileContainerManager data contain
 
 When an app is uninstalled, okctl deletes its extra containers the next time it processes containers (at the next switch or jailbreak). Uninstalling OkasiKit leaves extra containers on disk and every app goes back to its Default container.
 
+### Keep Running
+
+Long-press an App Store app → **Keep Running**. When you leave a kept app or lock the phone, FrontBoard's "go to background" scene update is dropped, so the app's scene stays foreground and RunningBoard keeps it `running-active` instead of suspending it (checked on iOS 16.7: a kept Calculator stayed active, an unkept one was `running-suspended` 15 s after leaving it). Opening the app again, or closing it in the app switcher, works as usual. The Keep Running page lists kept apps with a switch each. Kept apps use more battery.
+
+### Animations
+
+- **Speed** (1×, 1.5×, 2×, 3×) shortens the response of SpringBoard's fluid springs and raises the speed of its animation settings, which covers opening and closing apps, the app switcher, folders and unlocking. It applies immediately.
+- **Skip Icon Fly-In on Unlock** and **Calm Icons While Editing** (no jiggle in edit mode).
+- **TV Lock Animation** squashes the screen into a glowing line, then a dot, then darkness, before the screen turns off from the side button or auto-lock. It is skipped with Reduce Motion.
+- **Button Pop-Outs** pop a pill out at the screen edge next to the volume buttons, the ringer switch and the side button while you press them. Button positions are estimated per screen size (home-button phones and X-style phones); iPads aren't supported.
+- **Preview TV Lock** / **Preview Pop-Outs** play the effects without locking or pressing anything.
+
+### Notifications
+
+**Tint With App Colour** lays a tint of the app icon's main colour (the heaviest saturated hue, or its average for monochrome icons) over banners and Lock Screen notifications, with an adjustable strength and an optional coloured outline. On iOS 18, where notifications no longer hold their icon image, the colour comes from the app's Home Screen icon.
+
+### Control Center
+
+With **Wi-Fi Turns Fully Off** / **Bluetooth Turns Fully Off**, tapping a lit Wi-Fi or Bluetooth button in Control Center turns the radio off completely (as the Settings switch does) instead of disconnecting until tomorrow, and iOS's one-time "Disconnecting … Until Tomorrow" explanation is skipped. iOS 18 moved these buttons out of the Connectivity module, so this is iOS 15–17 only for now; the pane says so on iOS 18.
+
+### Battery
+
+**Limit Charging** pauses charging at the chosen level (50–100%, in steps of 5) and resumes 5% below it. `okctl` sets `PredictiveChargingInhibit` on the battery service, the same switch Optimised Battery Charging uses, so the phone keeps running from the charger. It reacts to every battery event and rechecks once a minute; some batteries take up to two minutes to react. Charging is always allowed below 5%, and turning the option off (or uninstalling) allows it again. The page shows level, status, temperature and cycle count.
+
+### Clean Up
+
+**Clean Now** removes, as selected: app and extension `Library/Caches` and `tmp` contents, crash logs, downloaded `.deb` files in apt's cache, and system temporary files older than an hour. Anything modified in the last 10 minutes is skipped. Run from the pane or with `okctl clean`.
+
+### iOS version differences
+
+Every SpringBoard feature checks that the classes and methods it uses exist (with the expected types) before hooking, and records what it could hook in `/var/jb/var/mobile/Library/OkasiKit/features.plist`. Anything missing is greyed out in the pane with a note, instead of crashing SpringBoard.
+
 ### `okctl`
 
 A root helper daemon (`com.okasi.okasikit.okctl`) applies settings. It also works over SSH:
@@ -92,11 +131,13 @@ okctl containers list
 okctl containers new com.example.app "Work"
 okctl containers switch com.example.app <id>|default
 okctl containers delete com.example.app <id>
+okctl clean                    # Clean Up now
+okctl battery                  # battery readings and the charge-limit state
 ```
 
 (`/var/jb/usr/libexec/okctl`, run as root. Close the app before switching from the command line.)
 
-Keys: `hotspotKeepAwake`, `hotspotVPN`, `hotspotProxy`, `hideOTABadge`, `blockOTA`, `perfEnabled`, `perf.<launchd label>`, `storeSpoofMode` (0 off, 1 MuffinStore, 2 all), `storeSpoofVersion`, `allowNewerApps`, `spoofVersionInApps`, `containersEnabled`.
+Keys: `hotspotKeepAwake`, `hotspotVPN`, `hotspotProxy`, `hideOTABadge`, `blockOTA`, `perfEnabled`, `perf.<launchd label>`, `storeSpoofMode` (0 off, 1 MuffinStore, 2 all), `storeSpoofVersion`, `allowNewerApps`, `spoofVersionInApps`, `containersEnabled`, `keepAliveEnabled`, `animSpeed` (1, 1.5, 2, 3), `animNoFlyIn`, `animNoJiggle`, `tvLock`, `popOutButtons`, `bannerTint`, `bannerTintStrength` (0.1–0.8), `bannerBorder`, `ccWifiOff`, `ccBluetoothOff`, `chargeLimitEnabled`, `chargeLimit` (50–100), `cleanAppCaches`, `cleanLogs`, `cleanAptCache`, `cleanTmp`. Kept apps are the `keepAliveApps` array.
 
 Settings are stored in `/var/jb/var/mobile/Library/OkasiKit/settings.plist`, written synchronously by the pane and `okctl set`, which every component reads. cfprefsd's own copy is only used to migrate older installs: it is flushed late, and Dopamine keeps it in a different place for different processes.
 
@@ -115,11 +156,12 @@ This builds the vendored AntiDarkSword with its own build system, builds OkasiKi
 ### Layout
 
 ```
-Shared/                 settings + container state helpers used by every component; OKLogo.h draws the logo
-Tweaks/OKSystem/        SpringBoard (Containers menu, badge), Settings (badge), appstored (version spoof), installd (min-OS bypass)
+Shared/                 settings + container state helpers used by every component; OKHook.h guards hooks; OKLogo.h draws the logo
+Tweaks/OKSystem/        SpringBoard (Containers menu, badge), Settings (badge), appstored (version spoof), installd (min-OS bypass);
+                        Extras.x: animations, TV lock, pop-outs, Keep Running, notification tint, Control Center
 Tweaks/OKContainers/    containermanagerd hook (container redirect)
 Tweaks/OKApp/           in-app: container HOME, version reporting (opt-in)
-Tools/okctl/            root daemon: hotspot daemons, system services, containers
+Tools/okctl/            root daemon: hotspot daemons, system services, containers, charge limit, clean up
 Tools/hotspot/          builds pftun and misctl from the vendored sources
 Prefs/                  Settings pane: OKRootListController (list + status), OKHeroView (header), one plist per page
 vendor/AntiDarkSword/   upstream 6fe6a2c (GPL-3.0), unmodified

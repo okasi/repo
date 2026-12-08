@@ -1,0 +1,612 @@
+// OKSystem extras: SpringBoard look-and-feel features. All of these are
+// OkasiKit's own implementations, each behind its own setting:
+//   animSpeed / animNoFlyIn / animNoJiggle - faster SpringBoard animations
+//   tvLock          - old-TV switch-off animation when the screen locks
+//   popOutButtons   - a pill pops out at the screen edge next to a pressed button
+//   keepAliveApps   - chosen apps stay running (foreground) when left or locked
+//   bannerTint      - notifications tinted with their app's icon colour
+//   ccWifiOff / ccBluetoothOff - Control Center buttons turn the radio fully off
+
+#import <UIKit/UIKit.h>
+#import <os/log.h>
+#include <notify.h>
+#include <dlfcn.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#import "../../Shared/OKPrefs.h"
+#import "../../Shared/OKHook.h"
+
+static os_log_t xLog;
+static NSDictionary *xPrefs;
+static double xSpeed = 1;
+static NSSet<NSString *> *xKeep;
+
+static void XLoadPrefs(void) {
+    NSDictionary *p = OKReadPrefs();
+    double s = [p[@"animSpeed"] respondsToSelector:@selector(doubleValue)] ? [p[@"animSpeed"] doubleValue] : 1;
+    id keep = p[@"keepAliveApps"];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        xPrefs = p;
+        xSpeed = (s >= 0.25 && s <= 10) ? s : 1;
+        xKeep = [NSSet setWithArray:[keep isKindOfClass:NSArray.class] ? keep : @[]];
+    });
+}
+#define XB(k) OKBool(xPrefs, k)
+
+static UIWindowScene *XScene(void) {
+    for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
+        if ([s isKindOfClass:UIWindowScene.class] && s.activationState != UISceneActivationStateUnattached) return (UIWindowScene *)s;
+    return nil;
+}
+
+// A window above everything SpringBoard shows (including the Lock Screen),
+// in fixed portrait coordinates, that never takes touches.
+static UIWindow *XOverlayWindow(CGFloat levelOffset) {
+    UIWindowScene *scene = XScene();
+    UIWindow *w = scene ? [[UIWindow alloc] initWithWindowScene:scene] : [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    w.frame = UIScreen.mainScreen.bounds;
+    w.windowLevel = UIWindowLevelAlert + levelOffset;
+    w.userInteractionEnabled = NO;
+    w.backgroundColor = UIColor.clearColor;
+    if ([w respondsToSelector:@selector(_setSecure:)]) ((void (*)(id, SEL, BOOL))objc_msgSend)(w, @selector(_setSecure:), YES);
+    return w;
+}
+
+#pragma mark - Animation speed
+
+%group Speed
+%hook SBFFluidBehaviorSettings
+// Spring response is the period of the spring: shorter is faster.
+- (double)response { double r = %orig; return xSpeed != 1 ? r / xSpeed : r; }
+%end
+%hook SBFAnimationSettings
+- (double)speed { double s = %orig; return xSpeed != 1 ? s * xSpeed : s; }
+%end
+%end
+
+%group FlyIn
+%hook CSCoverSheetTransitionSettings
+- (BOOL)iconsFlyIn { return XB(@"animNoFlyIn") ? NO : %orig; }
+%end
+%end
+
+%group Jiggle
+%hook SBIconView
+- (void)setEditingAnimationStrength:(double)strength { %orig(XB(@"animNoJiggle") ? 0 : strength); }
+%end
+%end
+
+#pragma mark - TV lock
+
+@interface SBBacklightController : NSObject
++ (instancetype)sharedInstanceIfExists;
+- (BOOL)screenIsOn;
+@end
+
+extern UIImage *_UICreateScreenUIImage(void) NS_RETURNS_RETAINED;
+static BOOL xTVBusy;
+static UIWindow *xTVWindow;
+
+static BOOL XTVShouldPlay(void) {
+    if (!XB(@"tvLock") || xTVBusy || UIAccessibilityIsReduceMotionEnabled()) return NO;
+    SBBacklightController *bc = [%c(SBBacklightController) sharedInstanceIfExists];
+    return bc ? [bc screenIsOn] : YES;
+}
+
+// Squash the current screen into a glowing line, then a dot, then darkness,
+// and call `then` (which turns the screen off) at the end.
+static void XTVPlay(void (^then)(void)) {
+    xTVBusy = YES;
+    UIImage *shot = _UICreateScreenUIImage();
+    UIWindow *w = XOverlayWindow(60);
+    w.backgroundColor = UIColor.blackColor;
+    UIImageView *screen = [[UIImageView alloc] initWithFrame:w.bounds];
+    screen.image = shot;
+    screen.contentMode = UIViewContentModeScaleToFill;
+    screen.layer.shadowColor = UIColor.whiteColor.CGColor;
+    screen.layer.shadowRadius = 6;
+    screen.layer.shadowOffset = CGSizeZero;
+    screen.layer.shadowOpacity = 0;
+    UIView *flash = [[UIView alloc] initWithFrame:screen.bounds];
+    flash.backgroundColor = [UIColor colorWithWhite:1 alpha:1];
+    flash.alpha = 0;
+    flash.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [screen addSubview:flash];
+    [w addSubview:screen];
+    w.hidden = NO;
+    xTVWindow = w;
+
+    CGFloat H = w.bounds.size.height, W = w.bounds.size.width;
+    void (^finish)(void) = ^{
+        if (then) then();
+        // A preview (no `then`) fades back to the screen; a real lock just goes dark.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((then ? 0.7 : 0.35) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [UIView animateWithDuration:then ? 0 : 0.35 animations:^{ xTVWindow.alpha = 0; } completion:^(BOOL f) {
+                xTVWindow.hidden = YES;
+                xTVWindow = nil;
+                xTVBusy = NO;
+            }];
+        });
+    };
+    [UIView animateWithDuration:0.13 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
+        screen.transform = CGAffineTransformMakeScale(1.0, 3.0 / H);
+        flash.alpha = 0.9;
+        screen.layer.shadowOpacity = 1;
+    } completion:^(BOOL a) {
+        [UIView animateWithDuration:0.12 delay:0.03 options:UIViewAnimationOptionCurveEaseIn animations:^{
+            screen.transform = CGAffineTransformMakeScale(4.0 / W, 4.0 / H);
+        } completion:^(BOOL b) {
+            [UIView animateWithDuration:0.24 delay:0.02 options:UIViewAnimationOptionCurveEaseOut animations:^{
+                screen.alpha = 0;
+            } completion:^(BOOL c) { finish(); }];
+        }];
+    }];
+}
+
+%group TVLock
+%hook SBSleepWakeHardwareButtonInteraction
+- (void)_performSleep {
+    if (!XTVShouldPlay()) { %orig; return; }
+    XTVPlay(^{ %orig; });
+}
+%end
+%hook SBIdleTimerPolicyAggregator
+- (void)idleTimerDidExpire:(id)timer {
+    if (!XTVShouldPlay()) { %orig; return; }
+    XTVPlay(^{ %orig; });
+}
+%end
+%end
+
+#pragma mark - Button pop-outs
+
+typedef NS_ENUM(NSInteger, XButton) { XButtonVolumeUp, XButtonVolumeDown, XButtonSide, XButtonRinger };
+
+@interface UIPressesEvent (OK)
+- (UIPress *)_triggeringPhysicalButton;
+- (UIPress *)_lastPreparedPress;
+@end
+
+static UIWindow *xPopWindow;
+static NSMutableDictionary<NSNumber *, UIView *> *xPills;
+
+// Where each button sits along the edge, as a fraction of the screen height
+// (centre, length), measured from the top of the display in portrait.
+static BOOL XButtonGeometry(XButton b, CGFloat *center, CGFloat *length, BOOL *rightEdge) {
+    CGSize s = UIScreen.mainScreen.bounds.size;
+    CGFloat H = MAX(s.width, s.height);
+    BOOL homeButton = H <= 736;   // 4.7" and 5.5" phones; X-style phones are taller
+    static const CGFloat home[4][2]    = { {0.210, 0.088}, {0.335, 0.088}, {0.210, 0.100}, {0.070, 0.050} };
+    static const CGFloat notched[4][2] = { {0.290, 0.075}, {0.392, 0.075}, {0.318, 0.125}, {0.180, 0.045} };
+    const CGFloat (*t)[2] = homeButton ? home : notched;
+    *center = t[b][0] * H;
+    *length = t[b][1] * H;
+    *rightEdge = b == XButtonSide;
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
+}
+
+static void XPop(XButton b, BOOL down) {
+    CGFloat c, len; BOOL right;
+    if (!XButtonGeometry(b, &c, &len, &right)) return;
+    if (!xPopWindow) {
+        xPopWindow = XOverlayWindow(40);
+        xPills = [NSMutableDictionary dictionary];
+    }
+    xPopWindow.hidden = NO;
+    UIView *pill = xPills[@(b)];
+    CGFloat W = xPopWindow.bounds.size.width, thick = 8, out = 6;
+    CGRect hidden = CGRectMake(right ? W : -thick, c - len / 2, thick, len);
+    CGRect shown = CGRectOffset(hidden, right ? -out : out, 0);
+    if (!pill) {
+        pill = [[UIView alloc] initWithFrame:hidden];
+        pill.layer.cornerRadius = thick / 2;
+        pill.layer.cornerCurve = kCACornerCurveContinuous;
+        pill.backgroundColor = [UIColor colorWithWhite:0.96 alpha:0.95];
+        pill.layer.borderWidth = 0.5;
+        pill.layer.borderColor = [UIColor colorWithWhite:0 alpha:0.25].CGColor;
+        pill.layer.shadowColor = UIColor.blackColor.CGColor;
+        pill.layer.shadowOpacity = 0.35;
+        pill.layer.shadowRadius = 4;
+        pill.layer.shadowOffset = CGSizeZero;
+        [xPopWindow addSubview:pill];
+        xPills[@(b)] = pill;
+    }
+    if (down) {
+        [UIView animateWithDuration:0.28 delay:0 usingSpringWithDamping:0.62 initialSpringVelocity:0.8
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+            pill.frame = CGRectInset(shown, 0, -len * 0.04);
+        } completion:nil];
+    } else {
+        [UIView animateWithDuration:0.22 delay:0.05 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseIn animations:^{
+            pill.frame = hidden;
+        } completion:nil];
+    }
+}
+
+static void XPopTap(XButton b) {
+    XPop(b, YES);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ XPop(b, NO); });
+}
+
+%group PopOut
+%hook SpringBoard
+- (BOOL)_handlePhysicalButtonEvent:(UIPressesEvent *)event {
+    if (XB(@"popOutButtons")) {
+        UIPress *p = nil;
+        if ([event respondsToSelector:@selector(_lastPreparedPress)]) p = [event _lastPreparedPress];            // iOS 17+
+        if (!p && [event respondsToSelector:@selector(_triggeringPhysicalButton)]) p = [event _triggeringPhysicalButton];
+        if (p.type == 102 || p.type == 103) XPop(p.type == 102 ? XButtonVolumeUp : XButtonVolumeDown, p.force >= 0.5);
+    }
+    return %orig;
+}
+%end
+%hook SBLockHardwareButton
+- (void)buttonDown:(id)event {
+    %orig;
+    if (XB(@"popOutButtons")) XPopTap(XButtonSide);
+}
+%end
+%end
+
+%group PopOutRinger16
+%hook SpringBoard
+- (void)_ringerChanged:(void *)event {
+    %orig;
+    if (XB(@"popOutButtons")) XPopTap(XButtonRinger);
+}
+%end
+%end
+
+%group PopOutRinger18
+%hook SpringBoard
+- (void)_handleRingerSwitchEvent:(void *)event {
+    %orig;
+    if (XB(@"popOutButtons")) XPopTap(XButtonRinger);
+}
+%end
+%end
+
+#pragma mark - Keep Running
+
+@interface FBProcess : NSObject
+@property (readonly) NSString *bundleIdentifier;
+@end
+@interface FBScene : NSObject
+- (FBProcess *)clientProcess;
+- (id)settings;
+@end
+@interface SBSApplicationShortcutIcon : NSObject @end
+@interface SBSApplicationShortcutSystemIcon : SBSApplicationShortcutIcon
+- (instancetype)initWithSystemImageName:(NSString *)name;
+@end
+@interface SBSApplicationShortcutItem : NSObject
+@property (copy) NSString *type;
+@property (copy) NSString *localizedTitle;
+@property (copy) NSString *localizedSubtitle;
+@property (copy) SBSApplicationShortcutIcon *icon;
+@property (copy) NSString *bundleIdentifierToLaunch;
+@end
+@interface SBIconView : UIView
+- (NSString *)applicationBundleIdentifierForShortcuts;
+@end
+@interface LSApplicationProxy : NSObject
++ (instancetype)applicationProxyForIdentifier:(NSString *)identifier;
+@property (readonly) NSString *applicationType;
+@end
+
+#define XKEEP_SHORTCUT @"com.okasi.okasikit.keeprunning"
+
+static BOOL XIsForeground(id settings) {
+    return [settings respondsToSelector:@selector(isForeground)] && ((BOOL (*)(id, SEL))objc_msgSend)(settings, @selector(isForeground));
+}
+
+// FrontBoard backgrounds a scene by sending it new settings with no transition
+// context. For kept apps, drop that one update: the scene stays foreground,
+// so RunningBoard keeps the app running instead of suspending it.
+static BOOL XKeepBlocks(FBScene *scene, id settings, id ctx) {
+    if (ctx || !XB(@"keepAliveEnabled") || !xKeep.count) return NO;
+    NSString *bid = scene.clientProcess.bundleIdentifier;
+    if (!bid || ![xKeep containsObject:bid]) return NO;
+    return !XIsForeground(settings) && XIsForeground(scene.settings);
+}
+
+static void XSetKept(NSString *bid, BOOL keep) {
+    NSMutableArray *apps = [([xPrefs[@"keepAliveApps"] isKindOfClass:NSArray.class] ? xPrefs[@"keepAliveApps"] : @[]) mutableCopy];
+    [apps removeObject:bid];
+    if (keep) [apps addObject:bid];
+    OKWriteSetting(@"keepAliveApps", apps);
+    if (keep && !OKBool(xPrefs, @"keepAliveEnabled")) OKWriteSetting(@"keepAliveEnabled", @YES);
+    notify_post(OK_NOTIFY_APPLY);
+}
+
+%group KeepAlive
+%hook FBScene
+- (void)updateSettings:(id)settings withTransitionContext:(id)ctx completion:(id)completion {
+    if (XKeepBlocks(self, settings, ctx)) return;
+    %orig;
+}
+- (void)updateSettings:(id)settings withTransitionContext:(id)ctx {
+    if (XKeepBlocks(self, settings, ctx)) return;
+    %orig;
+}
+%end
+%end
+
+%group KeepAliveMenu
+%hook SBIconView
+- (NSArray *)applicationShortcutItems {
+    NSArray *items = %orig;
+    NSString *bid = [self applicationBundleIdentifierForShortcuts];
+    if (!XB(@"keepAliveEnabled") || !bid.length) return items;
+    LSApplicationProxy *p = [%c(LSApplicationProxy) applicationProxyForIdentifier:bid];
+    if (![p.applicationType isEqualToString:@"User"]) return items;
+    BOOL kept = [xKeep containsObject:bid];
+    SBSApplicationShortcutItem *item = [[%c(SBSApplicationShortcutItem) alloc] init];
+    item.type = XKEEP_SHORTCUT;
+    item.localizedTitle = kept ? @"Stop Keeping Running" : @"Keep Running";
+    item.localizedSubtitle = kept ? @"Runs while closed or locked" : nil;
+    item.bundleIdentifierToLaunch = bid;
+    if ([%c(SBSApplicationShortcutSystemIcon) instancesRespondToSelector:@selector(initWithSystemImageName:)])
+        item.icon = [[%c(SBSApplicationShortcutSystemIcon) alloc] initWithSystemImageName:kept ? @"infinity.circle.fill" : @"infinity"];
+    return [(items ?: @[]) arrayByAddingObject:item];
+}
++ (void)activateShortcut:(SBSApplicationShortcutItem *)item withBundleIdentifier:(NSString *)bid forIconView:(SBIconView *)iconView {
+    if ([item.type isEqualToString:XKEEP_SHORTCUT]) {
+        XSetKept(bid, ![xKeep containsObject:bid]);
+        return;
+    }
+    %orig;
+}
+%end
+%end
+
+#pragma mark - Notification tint
+
+@interface NCNotificationShortLookView : UIView
+- (UIView *)backgroundMaterialView;
+- (UIImage *)prominentIcon;          // iOS 15-17
+- (UIImage *)subordinateIcon;
+- (id)badgedIconDescription;         // iOS 18: describes the icon instead of holding it
+@end
+@interface UIImage (OKIcon)
++ (UIImage *)_applicationIconImageForBundleIdentifier:(NSString *)bid format:(int)format scale:(CGFloat)scale;
+@end
+
+static const void *kXIconColor = &kXIconColor;
+#define XTINT_TAG 0x0C0105
+
+// The icon's most prominent colour: the heaviest hue among saturated,
+// reasonably bright pixels, or its average colour for monochrome icons.
+static UIColor *XIconColor(UIImage *icon) {
+    if (!icon.CGImage) return nil;
+    UIColor *cached = objc_getAssociatedObject(icon, kXIconColor);
+    if (cached) return cached;
+    enum { N = 20 };
+    uint8_t px[N * N * 4];
+    memset(px, 0, sizeof(px));
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(px, N, N, 8, N * 4, cs, kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return nil;
+    CGContextDrawImage(ctx, CGRectMake(0, 0, N, N), icon.CGImage);
+    CGContextRelease(ctx);
+    double bins[12][4] = {{0}};   // weight, r, g, b
+    double avg[4] = {0};
+    for (int i = 0; i < N * N; i++) {
+        double a = px[i * 4 + 3] / 255.0;
+        if (a < 0.5) continue;
+        double r = px[i * 4] / 255.0 / a, g = px[i * 4 + 1] / 255.0 / a, b = px[i * 4 + 2] / 255.0 / a;
+        avg[0] += 1; avg[1] += r; avg[2] += g; avg[3] += b;
+        double mx = fmax(r, fmax(g, b)), mn = fmin(r, fmin(g, b)), d = mx - mn;
+        double sat = mx > 0 ? d / mx : 0;
+        if (sat < 0.25 || mx < 0.25) continue;
+        double h = d == 0 ? 0 : mx == r ? fmod((g - b) / d, 6) : mx == g ? (b - r) / d + 2 : (r - g) / d + 4;
+        if (h < 0) h += 6;
+        int bin = (int)(h * 2) % 12;
+        double w = sat * mx;
+        bins[bin][0] += w; bins[bin][1] += r * w; bins[bin][2] += g * w; bins[bin][3] += b * w;
+    }
+    int best = 0;
+    for (int i = 1; i < 12; i++) if (bins[i][0] > bins[best][0]) best = i;
+    UIColor *c;
+    if (bins[best][0] > 6) {
+        double w = bins[best][0];
+        c = [UIColor colorWithRed:bins[best][1] / w green:bins[best][2] / w blue:bins[best][3] / w alpha:1];
+    } else if (avg[0] > 0) {
+        c = [UIColor colorWithRed:avg[1] / avg[0] green:avg[2] / avg[0] blue:avg[3] / avg[0] alpha:1];
+    } else {
+        return nil;
+    }
+    objc_setAssociatedObject(icon, kXIconColor, c, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return c;
+}
+
+static NSCache *xColorByApp;
+
+static UIColor *XNotificationColor(NCNotificationShortLookView *v) {
+    if ([v respondsToSelector:@selector(prominentIcon)]) {
+        UIColor *c = XIconColor([v prominentIcon] ?: [v subordinateIcon]);
+        if (c) return c;
+    }
+    // iOS 18: take the app's Home Screen icon by bundle identifier.
+    id desc = [v respondsToSelector:@selector(badgedIconDescription)] ? [v badgedIconDescription] : nil;
+    NSString *bid = [desc respondsToSelector:@selector(bundleIdentifier)] ? [desc performSelector:@selector(bundleIdentifier)] : nil;
+    if (![bid isKindOfClass:NSString.class] || !bid.length) return nil;
+    if (!xColorByApp) xColorByApp = [NSCache new];
+    UIColor *c = [xColorByApp objectForKey:bid];
+    if (!c && [UIImage respondsToSelector:@selector(_applicationIconImageForBundleIdentifier:format:scale:)]) {
+        c = XIconColor([UIImage _applicationIconImageForBundleIdentifier:bid format:2 scale:UIScreen.mainScreen.scale]);
+        if (c) [xColorByApp setObject:c forKey:bid];
+    }
+    return c;
+}
+
+static void XTintNotification(NCNotificationShortLookView *v) {
+    UIView *mat = [v backgroundMaterialView];
+    UIView *host = mat.superview;
+    UIView *tint = [host viewWithTag:XTINT_TAG];
+    UIColor *c = XB(@"bannerTint") ? XNotificationColor(v) : nil;
+    if (!c || !host) { [tint removeFromSuperview]; return; }
+    if (!tint) {
+        tint = [UIView new];
+        tint.tag = XTINT_TAG;
+        tint.userInteractionEnabled = NO;
+        tint.layer.cornerCurve = kCACornerCurveContinuous;
+        [host insertSubview:tint aboveSubview:mat];
+    }
+    double strength = [xPrefs[@"bannerTintStrength"] respondsToSelector:@selector(doubleValue)] ? [xPrefs[@"bannerTintStrength"] doubleValue] : 0.35;
+    tint.frame = mat.frame;
+    tint.layer.cornerRadius = mat.layer.cornerRadius > 0 ? mat.layer.cornerRadius : 23.5;
+    tint.backgroundColor = [c colorWithAlphaComponent:fmin(fmax(strength, 0.05), 0.9)];
+    tint.layer.borderWidth = XB(@"bannerBorder") ? 1.5 : 0;
+    tint.layer.borderColor = [c colorWithAlphaComponent:0.9].CGColor;
+}
+
+%group Banners
+%hook NCNotificationShortLookView
+- (void)layoutSubviews {
+    %orig;
+    XTintNotification(self);
+}
+%end
+%end
+
+#pragma mark - Control Center Wi-Fi / Bluetooth
+
+@interface SBWiFiManager : NSObject
++ (instancetype)sharedInstance;
+- (void)setWiFiEnabled:(BOOL)enabled;
+@end
+@interface NSObject (OKDefaults)
++ (id)standardDefaults;
+- (void)setDidPresentDisconnectBehaviorAlert:(BOOL)b;
+@end
+@interface BluetoothManager : NSObject
++ (instancetype)sharedInstance;
+- (BOOL)setEnabled:(BOOL)enabled;
+- (BOOL)setPowered:(BOOL)powered;
+@end
+
+// Was the button lit (on) before the tap? Then the user wants it off.
+static BOOL XCCButtonWasOn(id vc, BOOL intState) {
+    if (intState) {
+        int st = ((int (*)(id, SEL))objc_msgSend)(vc, @selector(_currentState));
+        return ((BOOL (*)(id, SEL, int))objc_msgSend)(vc, @selector(_enabledForState:), st);
+    }
+    long long st = ((long long (*)(id, SEL))objc_msgSend)(vc, @selector(_currentState));
+    return ((BOOL (*)(id, SEL, long long))objc_msgSend)(vc, @selector(_enabledForState:), st);
+}
+
+// iOS explains "Disconnecting Until Tomorrow" the first time; with this option
+// that isn't what happens, so mark the explanation as already shown.
+static void XSkipDisconnectAlert(NSString *defaultsClass) {
+    id d = [NSClassFromString(defaultsClass) respondsToSelector:@selector(standardDefaults)] ? [NSClassFromString(defaultsClass) performSelector:@selector(standardDefaults)] : nil;
+    if ([d respondsToSelector:@selector(setDidPresentDisconnectBehaviorAlert:)])
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(d, @selector(setDidPresentDisconnectBehaviorAlert:), YES);
+}
+
+static void XAfter(double s, dispatch_block_t b) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(s * NSEC_PER_SEC)), dispatch_get_main_queue(), b); }
+
+%group CCWifi
+%hook CCUIConnectivityWifiViewController
+- (void)buttonTapped:(id)sender {
+    BOOL off = XB(@"ccWifiOff") && XCCButtonWasOn(self, NO);
+    if (off) XSkipDisconnectAlert(@"CCUIConnectivityWiFiDefaults");
+    %orig;
+    if (off) XAfter(0.15, ^{ [[%c(SBWiFiManager) sharedInstance] setWiFiEnabled:NO]; });
+}
+%end
+%end
+
+%group CCBluetooth
+%hook CCUIConnectivityBluetoothViewController
+- (void)buttonTapped:(id)sender {
+    BOOL off = XB(@"ccBluetoothOff") && XCCButtonWasOn(self, YES);
+    if (off) XSkipDisconnectAlert(@"CCUIConnectivityBluetoothDefaults");
+    %orig;
+    if (off) XAfter(0.15, ^{
+        BluetoothManager *bt = [%c(BluetoothManager) sharedInstance];
+        [bt setEnabled:NO];
+        [bt setPowered:NO];
+    });
+}
+%end
+%end
+
+#pragma mark -
+
+#define XHas(cls, sel, meta, types) OKHasMethod(xLog, cls, sel, meta, types)
+
+// Which features hooked in on this iOS version, for the Settings pane.
+static NSMutableDictionary *xFeatures;
+static void XFeature(NSString *name) { xFeatures[name] = @YES; }
+static void XSaveFeatures(void) {
+    xFeatures[@"ios"] = UIDevice.currentDevice.systemVersion;
+    [[NSFileManager defaultManager] createDirectoryAtPath:OK_CONTAINERS_DIR withIntermediateDirectories:YES attributes:nil error:nil];
+    [xFeatures writeToFile:OK_FEATURES_PATH atomically:YES];
+}
+
+%ctor {
+    if (![[NSProcessInfo processInfo].processName isEqualToString:@"SpringBoard"]) return;
+    xLog = os_log_create("com.okasi.okasikit", "extras");
+    xFeatures = [NSMutableDictionary dictionary];
+    XLoadPrefs();
+    int token;
+    notify_register_dispatch(OK_NOTIFY_APPLY, &token, dispatch_get_main_queue(), ^(int t) { XLoadPrefs(); });
+    // "Preview" buttons on the Animations page.
+    notify_register_dispatch("com.okasi.okasikit/preview-tv", &token, dispatch_get_main_queue(), ^(int t) {
+        if (!xTVBusy && dlsym(RTLD_DEFAULT, "_UICreateScreenUIImage")) XTVPlay(nil);
+    });
+    notify_register_dispatch("com.okasi.okasikit/preview-popout", &token, dispatch_get_main_queue(), ^(int t) {
+        for (XButton b = XButtonVolumeUp; b <= XButtonRinger; b++) XPop(b, YES);
+        XAfter(1.4, ^{ for (XButton b = XButtonVolumeUp; b <= XButtonRinger; b++) XPop(b, NO); });
+    });
+
+    if (XHas(@"SBFFluidBehaviorSettings", @selector(response), NO, "d") && XHas(@"SBFAnimationSettings", @selector(speed), NO, "d"))
+        { %init(Speed); XFeature(@"speed"); }
+    if (XHas(@"CSCoverSheetTransitionSettings", @selector(iconsFlyIn), NO, "B")) { %init(FlyIn); XFeature(@"flyIn"); }
+    if (XHas(@"SBIconView", @selector(setEditingAnimationStrength:), NO, "vd")) { %init(Jiggle); XFeature(@"jiggle"); }
+    if (XHas(@"SBSleepWakeHardwareButtonInteraction", @selector(_performSleep), NO, "v")
+        && XHas(@"SBIdleTimerPolicyAggregator", @selector(idleTimerDidExpire:), NO, "v@")
+        && XHas(@"SBBacklightController", @selector(sharedInstanceIfExists), YES, "@")
+        && XHas(@"SBBacklightController", @selector(screenIsOn), NO, "B")
+        && dlsym(RTLD_DEFAULT, "_UICreateScreenUIImage"))
+        { %init(TVLock); XFeature(@"tvLock"); }
+    if (XHas(@"SpringBoard", @selector(_handlePhysicalButtonEvent:), NO, "B@")
+        && XHas(@"SBLockHardwareButton", @selector(buttonDown:), NO, "v@")) {
+        %init(PopOut);
+        if (XHas(@"SpringBoard", @selector(_ringerChanged:), NO, "v^")) %init(PopOutRinger16);
+        else if (XHas(@"SpringBoard", @selector(_handleRingerSwitchEvent:), NO, NULL)) %init(PopOutRinger18);
+        XFeature(@"popOut");
+    }
+    if (XHas(@"FBScene", @selector(updateSettings:withTransitionContext:completion:), NO, "v@@@")
+        && XHas(@"FBScene", @selector(updateSettings:withTransitionContext:), NO, "v@@")
+        && XHas(@"FBScene", @selector(clientProcess), NO, "@")
+        && XHas(@"FBScene", @selector(settings), NO, "@"))
+        { %init(KeepAlive); XFeature(@"keepAlive"); }
+    if (XHas(@"SBIconView", @selector(applicationShortcutItems), NO, "@")
+        && XHas(@"SBIconView", @selector(activateShortcut:withBundleIdentifier:forIconView:), YES, "v@@@")
+        && XHas(@"SBIconView", @selector(applicationBundleIdentifierForShortcuts), NO, "@"))
+        %init(KeepAliveMenu);
+    if (XHas(@"NCNotificationShortLookView", @selector(backgroundMaterialView), NO, "@")
+        && ((XHas(@"NCNotificationShortLookView", @selector(prominentIcon), NO, "@") && XHas(@"NCNotificationShortLookView", @selector(subordinateIcon), NO, "@"))
+            || XHas(@"NCNotificationShortLookView", @selector(badgedIconDescription), NO, "@"))) {
+        %init(Banners);
+        XFeature(@"banners");
+    }
+
+    // The Control Center connectivity buttons live in a module bundle.
+    dlopen("/System/Library/ControlCenter/Bundles/ConnectivityModule.bundle/ConnectivityModule", RTLD_LAZY);
+    if (XHas(@"CCUIConnectivityWifiViewController", @selector(buttonTapped:), NO, "v@")
+        && XHas(@"CCUIConnectivityWifiViewController", @selector(_currentState), NO, "q")
+        && XHas(@"CCUIConnectivityWifiViewController", @selector(_enabledForState:), NO, "Bq")
+        && XHas(@"SBWiFiManager", @selector(setWiFiEnabled:), NO, "vB"))
+        { %init(CCWifi); XFeature(@"ccWifi"); }
+    if (XHas(@"CCUIConnectivityBluetoothViewController", @selector(buttonTapped:), NO, "v@")
+        && XHas(@"CCUIConnectivityBluetoothViewController", @selector(_currentState), NO, "i")
+        && XHas(@"CCUIConnectivityBluetoothViewController", @selector(_enabledForState:), NO, "Bi")
+        && XHas(@"BluetoothManager", @selector(setEnabled:), NO, "BB")
+        && XHas(@"BluetoothManager", @selector(setPowered:), NO, "BB"))
+        { %init(CCBluetooth); XFeature(@"ccBluetooth"); }
+    XSaveFeatures();
+}

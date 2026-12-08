@@ -16,5 +16,13 @@
 	<true/>
 	<key>com.apple.private.persona-mgmt</key>
 	<true/>
+	<key>com.apple.private.iokit.battery</key>
+	<true/>
+	<key>com.apple.private.powersource-read</key>
+	<true/>
+	<key>com.apple.private.powersource-write</key>
+	<true/>
+	<key>com.apple.private.powersource-write-all</key>
+	<true/>
 </dict>
 </plist>
