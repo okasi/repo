@@ -14,6 +14,7 @@ One rootless jailbreak package, one Settings pane:
 | Animations | Faster SpringBoard and in-app animations, skip the unlock icon fly-in, calm editing jiggle, old-TV lock animation, iOS 18-style button pop-outs | own implementations of the ideas behind Speedster, TVLock and PopOutButtons |
 | Themes | Anemone / SnowBoard icon themes (IconBundles) on the Home Screen, dock, folders, App Library and app switcher, applied live; one theme at a time | own Anemone-compatible engine (Anemone itself is closed source and rootful-only) |
 | Notifications | Banners and Lock Screen notifications tinted with their app's icon colour | own implementation of the idea behind Velvet |
+| Lock Screen | Skip the Lock Screen: waking goes straight to the Home Screen (passcode still required when set) | own implementation |
 | Control Center | Wi-Fi / Bluetooth buttons turn the radio fully off instead of "until tomorrow" | own implementation of the idea behind RealCC |
 | Battery | Pause charging at a chosen level; turn off the charging chime | own implementation of the idea behind ChargeLimiter |
 | Clean Up | Clear app caches, crash logs, downloaded packages and old temporary files | own implementation of the idea behind iCleaner |
@@ -42,7 +43,7 @@ https://okasi.github.io/repo/
 
 and install **OkasiKit**. It replaces a standalone AntiDarkSword install automatically. If you set up ios-hotspot-vpn-keepalive by hand before, OkasiKit takes over its daemons (`com.mali.*` are removed, `com.okasi.okasikit.*` replace them).
 
-Everything is in one pane, **Settings → OkasiKit**: a header showing what's on, then a page per area (Security is AntiDarkSword's own pane, shown inside OkasiKit). Pages can be opened directly with `prefs:root=OkasiKit&path=<page>`, where the page is `security`, `hotspot`, `update`, `appstore`, `containers`, `keeprunning`, `animations`, `notifications`, `controlcenter`, `battery`, `performance`, `cleanup` or `extras`.
+Everything is in one pane, **Settings → OkasiKit**: a header showing what's on, then a page per area (Security is AntiDarkSword's own pane, shown inside OkasiKit). Pages can be opened directly with `prefs:root=OkasiKit&path=<page>`, where the page is `security`, `hotspot`, `update`, `appstore`, `containers`, `keeprunning`, `animations`, `themes`, `lockscreen`, `notifications`, `controlcenter`, `battery`, `performance`, `cleanup` or `extras`.
 
 ![OkasiKit settings](docs/screenshots/root.jpg) ![OkasiKit sections](docs/screenshots/list.jpg)
 
@@ -123,6 +124,10 @@ Not themed yet: Spotlight and notification banner icons, `UIImages/` (status bar
 
 **Tint With App Colour** lays a tint of the app icon's main colour (the heaviest saturated hue, or its average for monochrome icons) over banners and Lock Screen notifications, with an adjustable strength and an optional coloured outline. On iOS 18, where notifications no longer hold their icon image, the colour comes from the app's Home Screen icon.
 
+### Lock Screen
+
+With **Skip Lock Screen** on, pressing the side or Home button goes straight to the Home Screen (or the app that was open) instead of stopping at the Lock Screen. It only skips while iOS counts the phone as unlocked: with no passcode, or within the "Require Passcode" grace period. When a passcode is needed, the Lock Screen and Touch ID / passcode work as usual.
+
 ### Control Center
 
 With **Wi-Fi Turns Fully Off** / **Bluetooth Turns Fully Off**, tapping a lit Wi-Fi or Bluetooth button in Control Center turns the radio off completely (as the Settings switch does) instead of disconnecting until tomorrow, and iOS's one-time "Disconnecting … Until Tomorrow" explanation is skipped. iOS 18 moved these buttons out of the Connectivity module, so this is iOS 15–17 only for now; the pane says so on iOS 18.
@@ -179,7 +184,7 @@ This builds the vendored AntiDarkSword with its own build system, builds OkasiKi
 ```
 Shared/                 settings + container state helpers used by every component; OKHook.h guards hooks; OKLogo.h draws the logo
 Tweaks/OKSystem/        SpringBoard (Containers menu, badge), Settings (badge), appstored (version spoof), installd (min-OS bypass);
-                        Extras.x: animations, TV lock, pop-outs, Keep Running, notification tint, Control Center
+                        Extras.x: animations, TV lock, pop-outs, Keep Running, notification tint, Control Center, Lock Screen
                         Themes.x: Anemone-compatible icon themes
 Tweaks/OKContainers/    containermanagerd hook (container redirect)
 Tweaks/OKApp/           in-app: animation speed (all apps), container HOME, version reporting (opt-in)

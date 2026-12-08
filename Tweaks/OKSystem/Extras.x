@@ -6,6 +6,7 @@
 //   keepAliveApps   - chosen apps stay running (foreground) when left or locked
 //   bannerTint      - notifications tinted with their app's icon colour
 //   ccWifiOff / ccBluetoothOff - Control Center buttons turn the radio fully off
+//   skipLockScreen  - waking goes straight to the Home Screen (when unlocked)
 
 #import <UIKit/UIKit.h>
 #import <os/log.h>
@@ -220,6 +221,33 @@ static void XTVPlay(void (^then)(void)) {
 %hook SBUIController
 - (void)playChargingChimeIfAppropriate {
     if (XB(@"chargeSound")) %orig;
+}
+%end
+%end
+
+// Skip Lock Screen: when the screen turns on with the Lock Screen up, unlock
+// straight away, but only while the phone counts as unlocked: no passcode,
+// or still inside the "Require Passcode" grace period. Otherwise the passcode
+// or Touch ID is still needed, as usual.
+@interface SBFUserAuthenticationController : NSObject
+- (BOOL)isAuthenticated;
+@end
+@interface SBLockScreenManager : NSObject
+- (BOOL)isUILocked;
+- (BOOL)unlockUIFromSource:(int)source withOptions:(id)options;
+@end
+
+%group SkipLock
+%hook SBLockScreenManager
+- (void)backlightController:(id)controller didTransitionToBacklightState:(long long)state source:(long long)source {
+    %orig;
+    if (state != 1 || !XB(@"skipLockScreen") || !self.isUILocked) return;   // 1 = screen fully on
+    SBFUserAuthenticationController *auth = nil;
+    @try { auth = [self valueForKey:@"_userAuthController"]; } @catch (id e) {}
+    if (![auth respondsToSelector:@selector(isAuthenticated)] || !auth.isAuthenticated) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.isUILocked) [self unlockUIFromSource:17 withOptions:nil];   // 17: the Home button
+    });
 }
 %end
 %end
@@ -706,5 +734,10 @@ void OKThemesInit(NSMutableDictionary *features);
         { %init(CCBluetooth); XFeature(@"ccBluetooth"); }
     OKThemesInit(xFeatures);
     if (XHas(@"SBUIController", @selector(playChargingChimeIfAppropriate), NO, "v")) { %init(ChargeSound); XFeature(@"chargeSound"); }
+    if (XHas(@"SBLockScreenManager", @selector(backlightController:didTransitionToBacklightState:source:), NO, "v@qq")
+        && XHas(@"SBLockScreenManager", @selector(unlockUIFromSource:withOptions:), NO, "Bi@")
+        && XHas(@"SBLockScreenManager", @selector(isUILocked), NO, "B")
+        && XHas(@"SBFUserAuthenticationController", @selector(isAuthenticated), NO, "B"))
+        { %init(SkipLock); XFeature(@"skipLock"); }
     XSaveFeatures();
 }
