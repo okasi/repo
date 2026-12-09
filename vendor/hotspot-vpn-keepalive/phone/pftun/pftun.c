@@ -178,6 +178,15 @@ static void cidr6(struct pf_addr_wrap *w, const char *ip, int bits) {
 	}
 }
 static void v6_del(void) { del_l(PF_PASS, LABEL6); del_l(PF_DROP, LABEL6); }
+/* Existing IPv6 connections from clients keep their pf state (checked before the rules); drop the
+ * ones bound to the bridge, except link-local, so they reconnect and meet the block. */
+static void v6_kill_states(void) {
+	struct pfioc_state_kill k; memset(&k, 0, sizeof k);
+	k.psk_af = AF_INET6;
+	strlcpy(k.psk_ifname, hs_if, sizeof k.psk_ifname);
+	cidr6(&k.psk_dst.addr, "fe80::", 10); k.psk_dst.neg = 1;
+	ioctl(fd, DIOCKILLSTATES, &k);
+}
 static int v6_block(void) {
 	v6_del();
 	struct pf_rule b; memset(&b, 0, sizeof b);
@@ -185,6 +194,7 @@ static int v6_block(void) {
 	b.rule_flag = PFRULE_RETURN; b.return_icmp6 = (ICMP6_DST_UNREACH << 8) | ICMP6_DST_UNREACH_ADMIN;
 	strlcpy(b.ifname, hs_if, IFNAMSIZ); strlcpy(b.label, LABEL6, sizeof b.label);
 	if (add(PF_DROP, &b, NULL, 0, NULL) < 0) return -1;
+	v6_kill_states();
 	const char *ok[] = { "ff00::", "fe80::" }; int bits[] = { 8, 10 };
 	for (int i = 0; i < 2; i++) {
 		struct pf_rule p; memset(&p, 0, sizeof p);

@@ -20,12 +20,19 @@
 #define HS_INTENT "com.okasi.okasikit/hotspot-intent"
 #define HS_CC_OFF "com.okasi.okasikit/hotspot-cc-off"
 
-static void HSSet(const char *name, uint64_t v) {
-    // Tokens stay registered: notifyd drops a name's state when nobody holds it.
-    static int tIntent = -1, tCC = -1;
+// Tokens stay registered: notifyd drops a name's state when nobody holds it. SpringBoard
+// registers both at launch, so the states outlive a restart of the guard daemon.
+static int tIntent = -1, tCC = -1;
+static int HSToken(const char *name) {
     int *t = strcmp(name, HS_INTENT) ? &tCC : &tIntent;
-    if (*t < 0 && notify_register_check(name, t) != NOTIFY_STATUS_OK) { *t = -1; return; }
-    notify_set_state(*t, v);
+    if (*t < 0 && notify_register_check(name, t) != NOTIFY_STATUS_OK) *t = -1;
+    return *t;
+}
+
+static void HSSet(const char *name, uint64_t v) {
+    int t = HSToken(name);
+    if (t < 0) return;
+    notify_set_state(t, v);
     os_log(OS_LOG_DEFAULT, "OkasiKit hotspot: %{public}s = %llu", name, v);
 }
 
@@ -44,9 +51,10 @@ static void HSUserChose(BOOL on) {
 %group HotspotCC
 %hook CCUIConnectivityHotspotViewController
 - (void)buttonTapped:(id)sender {
-    BOOL wasOn = [self respondsToSelector:@selector(_toggleState)] && [self _toggleState];
-    if (wasOn) HSSet(HS_CC_OFF, 1);
-    else HSUserChose(YES);
+    if ([self respondsToSelector:@selector(_toggleState)]) {   // unknown state: record nothing
+        if ([self _toggleState]) HSSet(HS_CC_OFF, 1);
+        else HSUserChose(YES);
+    }
     %orig;
 }
 - (void)_setGlobalServiceState:(int)state {
@@ -71,9 +79,10 @@ static void HSUserChose(BOOL on) {
 %end
 %end
 
-static BOOL gCCDone, gSettingsDone, gIsSpringBoard;
+static BOOL gCCDone, gSettingsDone, gIsSpringBoard, gPending;
 
 static void HSInstall(void) {
+    gPending = NO;
     if (gIsSpringBoard && !gCCDone && objc_getClass("CCUIConnectivityHotspotViewController")) {
         gCCDone = YES;
         %init(HotspotCC);
@@ -86,12 +95,15 @@ static void HSInstall(void) {
 
 static void HSImageAdded(const struct mach_header *mh, intptr_t slide) {
     // Not under dyld's lock: check on the main queue once the image is set up.
-    if (!(gIsSpringBoard ? gCCDone : gSettingsDone)) dispatch_async(dispatch_get_main_queue(), ^{ HSInstall(); });
+    if (gPending || (gIsSpringBoard ? gCCDone : gSettingsDone)) return;
+    gPending = YES;   // one check queued at a time
+    dispatch_async(dispatch_get_main_queue(), ^{ HSInstall(); });
 }
 
 %ctor {
     NSString *proc = [NSProcessInfo processInfo].processName;
     gIsSpringBoard = [proc isEqualToString:@"SpringBoard"];
     if (!gIsSpringBoard && ![proc isEqualToString:@"Preferences"]) return;
+    if (gIsSpringBoard) { HSToken(HS_INTENT); HSToken(HS_CC_OFF); }
     _dyld_register_func_for_add_image(HSImageAdded);   // also called for images already loaded
 }
