@@ -68,10 +68,10 @@ static NSArray<NSArray<NSString *> *> *OKSectionGroups(void) {
 }
 
 // How a theme is shown in the pane. Solid Glass's "Light" variant is its
-// standard look, so it's listed as "Default" (the folder and the saved
-// setting keep the real name).
+// standard iOS 27 look, so it's listed as "Default (iOS 27)" (the folder and
+// the saved setting keep the real name).
 static NSString *OKThemeDisplayName(NSString *name) {
-    return [name isEqualToString:@"Light"] ? @"Default" : name;
+    return [name isEqualToString:@"Light"] ? @"Default (iOS 27)" : name;
 }
 
 // The theme in use, or @"" for Apple's icons.

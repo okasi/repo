@@ -19,6 +19,7 @@
 #import "../../Shared/OKPrefs.h"
 #import "../../Shared/OKThemes.h"
 #import "../../Shared/OKDarkIcon.h"
+#import "../../Shared/OKClockFace.h"
 #import "../../Shared/OKHook.h"
 
 typedef struct { CGSize size; CGFloat scale; CGFloat continuousCornerRadius; } OKIconImageInfo;
@@ -117,6 +118,25 @@ static UIColor *THex(id v, UIColor *fallback) {
     return [UIColor colorWithRed:((x >> 16) & 255) / 255.0 green:((x >> 8) & 255) / 255.0 blue:(x & 255) / 255.0 alpha:1];
 }
 
+// The iOS 27 face from OKClockFace.h, rendered large enough to scale down
+// sharply to any icon size. Core Graphics only: this runs before UIKit is up.
+static UIImage *TCodeClockFace(void) {
+    const size_t W = 540;
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(NULL, W, W, 8, 0, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return nil;
+    CGContextTranslateCTM(ctx, 0, W);
+    CGContextScaleCTM(ctx, 1, -1);
+    OKDrawClockFace(ctx, CGSizeMake(W, W));
+    CGImageRef img = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    if (!img) return nil;
+    UIImage *u = [UIImage imageWithCGImage:img scale:3 orientation:UIImageOrientationUp];
+    CGImageRelease(img);
+    return u;
+}
+
 // Everything besides app icons, from the first enabled theme that has it.
 static void TLoadExtras(NSArray *enabled) {
     // Runs while SpringBoard loads, before UIScreen exists: ask the kernel instead.
@@ -132,6 +152,13 @@ static void TLoadExtras(NSArray *enabled) {
         if ([[NSFileManager defaultManager] fileExistsAtPath:p]) { face = p; break; }
     }
     tClockFace = TLoad(face ?: OKThemeBundleFile(enabled, @"com.apple.springboard", @"ClockIconBackgroundSquare-large", 1, pad));
+    // Solid Glass's face artwork has a stray highlight over the 1–2 o'clock
+    // ticks and blurs when scaled; draw the same face in code instead.
+    for (NSString *t in enabled) {
+        if (![OKThemeInfo(t)[@"PackageName"] hasPrefix:@"Solid Glass"]) continue;
+        if (tClockFace) tClockFace = TCodeClockFace();
+        break;
+    }
     tHandColor = TAverageColor(TLoad(OKThemeBundleFile(enabled, @"com.apple.mobiletimer", @"ClockIconMinuteHand", 3, pad)))
               ?: TAverageColor(TLoad(OKThemeBundleFile(enabled, @"com.apple.mobiletimer", @"ClockIconHourHand", 3, pad)));
     tSecondsColor = TAverageColor(TLoad(OKThemeBundleFile(enabled, @"com.apple.mobiletimer", @"ClockIconSecondHand", 3, pad)));

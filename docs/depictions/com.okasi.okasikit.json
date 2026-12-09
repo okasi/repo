@@ -65,7 +65,7 @@
     {
      "class": "DepictionTableTextView",
      "title": "Version",
-     "text": "1.5.8"
+     "text": "1.5.9"
     },
     {
      "class": "DepictionTableTextView",
@@ -88,6 +88,15 @@
    "tabname": "Changelog",
    "class": "DepictionStackView",
    "views": [
+    {
+     "class": "DepictionSubheaderView",
+     "title": "1.5.9",
+     "useBoldText": true
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "- Solid Glass's Light theme is listed as **Default (iOS 27)**.\n- Its Clock icon face is drawn in code to the same design: sharp at every size, without the stray highlight the artwork has over the 1–2 o'clock ticks."
+    },
     {
      "class": "DepictionSubheaderView",
      "title": "1.5.8",
