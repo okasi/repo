@@ -337,9 +337,19 @@ static NSString *OKBytes(unsigned long long b) {
 }
 @end
 
+static UISlider *OKFindSlider(UIView *v) {
+    if ([v isKindOfClass:UISlider.class]) return (UISlider *)v;
+    for (UIView *c in v.subviews) { UISlider *s = OKFindSlider(c); if (s) return s; }
+    return nil;
+}
+
+// The limit moves in steps of 5 (the slider's 10 segments over 50–100%).
+static long OKLimitStep(float v) { return MIN(100, MAX(50, lroundf(v / 5) * 5)); }
+
 @implementation OKSectionController {
     OKSectionHeader *_header;
     CGFloat _headerWidth;
+    __weak UISlider *_limitSlider;   // Battery's Stop At slider
 }
 
 - (OKSection *)section { return [self.specifier propertyForKey:@"okSection"]; }
@@ -523,6 +533,42 @@ static UIImage *OKRowIcon(UIImage *src, UIColor *fill, NSString *symbol) {
     if ([PSListController instancesRespondToSelector:_cmd]) [super tableView:tv willDisplayCell:cell forRowAtIndexPath:ip];
     NSString *t = [[self specifierAtIndexPath:ip] propertyForKey:@"okTheme"];
     if (t) OKSetChecked(cell, [t isEqual:OKActiveTheme()]);
+    // Stop At slider: report every move so its value row follows the finger.
+    if ([[[self specifierAtIndexPath:ip] propertyForKey:@"key"] isEqual:@"chargeLimit"]) {
+        UISlider *sl = OKFindSlider(cell);
+        _limitSlider = sl;
+        if (sl && ![sl.allTargets containsObject:self]) {
+            sl.continuous = YES;
+            [sl addTarget:self action:@selector(okLimitMoved:) forControlEvents:UIControlEventValueChanged];
+            [sl addTarget:self action:@selector(okLimitReleased:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+        }
+    }
+}
+
+- (void)okShowLimit:(long)v {
+    for (PSSpecifier *s in _specifiers) {
+        if (![s.name isEqual:@"Stop At"]) continue;
+        NSString *text = [NSString stringWithFormat:@"%ld%%", v];
+        [s setProperty:text forKey:@"okValue"];
+        // Change the label in place: reloading a row mid-drag can disturb the slider.
+        NSIndexPath *ip = [self indexPathForSpecifier:s];
+        UITableViewCell *c = ip ? [OKTable(self) cellForRowAtIndexPath:ip] : nil;
+        if (c) { c.detailTextLabel.text = text; [c setNeedsLayout]; }
+        break;
+    }
+}
+
+- (void)okLimitMoved:(UISlider *)sl { [self okShowLimit:OKLimitStep(sl.value)]; }
+
+// Save once the finger lifts (okctl re-applies the limit on every save).
+- (void)okLimitReleased:(UISlider *)sl {
+    for (PSSpecifier *s in _specifiers) {
+        if (![[s propertyForKey:@"key"] isEqual:@"chargeLimit"]) continue;
+        _limitSlider = nil;   // the slider may still say it's tracking here
+        [self setPreferenceValue:@(OKLimitStep(sl.value)) specifier:s];
+        _limitSlider = sl;
+        break;
+    }
 }
 
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
@@ -594,21 +640,19 @@ static UIImage *OKRowIcon(UIImage *src, UIColor *fill, NSString *symbol) {
 - (void)getSFSymbols { [self openSileo:@"sileo://source/https://poomsmart.github.io/repo/"]; }
 
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
-    [super setPreferenceValue:value specifier:specifier];
     NSString *key = [specifier propertyForKey:@"key"];
+    // While the finger is on the Stop At slider, only show the value; it's
+    // saved once, on release (okLimitReleased:).
+    if ([key isEqual:@"chargeLimit"] && _limitSlider.isTracking) { [self okShowLimit:OKLimitStep([value floatValue])]; return; }
+    [super setPreferenceValue:value specifier:specifier];
     if ([key isEqual:@"perfEnabled"] || [key isEqual:@"chargeLimitEnabled"] || [key isEqual:@"bannerTint"] || [key isEqual:@"themingEnabled"]) [self reloadSpecifiers];
     if ([key isEqual:@"chargeLimit"]) {
         // Sliders report every step while dragging: keep whole numbers and
         // update only the "Stop At" row. Reloading the page here would swap
         // the slider out from under the finger and end the drag.
-        long v = lround([value doubleValue]);
+        long v = OKLimitStep([value floatValue]);
         OKWriteSetting(key, @(v));
-        for (PSSpecifier *s in _specifiers) {
-            if (![s.name isEqual:@"Stop At"]) continue;
-            [s setProperty:[NSString stringWithFormat:@"%ld%%", v] forKey:@"okValue"];
-            [self reloadSpecifier:s animated:NO];
-            break;
-        }
+        [self okShowLimit:v];
         return;
     }
     if ([key isEqual:@"chargeLimitEnabled"])   // okctl rewrites battery.plist; show the new state

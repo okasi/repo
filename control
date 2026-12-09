@@ -1,6 +1,6 @@
 Package: com.okasi.okasikit
 Name: OkasiKit
-Version: 1.6.1
+Version: 1.6.2
 Architecture: iphoneos-arm64
 Description: AntiDarkSword exploit mitigation, Personal Hotspot keep-awake and VPN sharing, OTA blocking, newer-iOS App Store apps, per-app data containers, keep-running apps, faster animations with TV lock and button pop-outs, Anemone-compatible icon themes, app-coloured notifications, real Control Center Wi-Fi/Bluetooth off, a charge limit and silent charging, background-service trimming and clean up, in one package.
 Maintainer: okasi
