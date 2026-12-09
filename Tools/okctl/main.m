@@ -17,6 +17,8 @@
 #include <sys/wait.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <dlfcn.h>
+#import <objc/message.h>
 #import "../../Shared/OKContainersState.h"
 
 extern char **environ;
@@ -261,6 +263,88 @@ static void OKBatteryInhibit(BOOL inhibit) {
     gInhibitSetAt = now;
 }
 
+#pragma mark - Never Pause Charging
+
+// iOS pauses charging on its own: Optimised Battery Charging holds at 80%
+// until it predicts you'll unplug, and Clean Energy Charging waits for
+// greener grid power. Both are PowerUI features with the same switches the
+// Settings app uses. "Never Pause Charging" turns them off, remembers which
+// ones it turned off, and turns those back on when it's switched off again
+// (or OkasiKit is removed). The MagSafe Battery Pack limit and the battery's
+// own heat protection are left alone.
+#define OK_NOPAUSE_PATH @"/var/jb/var/mobile/Library/OkasiKit/nopause.plist"
+static id OKSmartCharge(void) {
+    static id client;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dlopen("/System/Library/PrivateFrameworks/PowerUI.framework/PowerUI", RTLD_LAZY);
+        Class k = NSClassFromString(@"PowerUISmartChargeClient");
+        if ([k instancesRespondToSelector:@selector(initWithClientName:)])
+            client = ((id (*)(id, SEL, id))objc_msgSend)([k alloc], @selector(initWithClientName:), @"com.okasi.okasikit");
+    });
+    return client;
+}
+
+// For the state queries, which return an NSUInteger (0 off, 1 on, 2 off for now).
+static BOOL OKSmartCall(id c, NSString *sel, unsigned long *result, BOOL quiet) {
+    SEL s = NSSelectorFromString(sel);
+    if (![c respondsToSelector:s]) return NO;
+    NSError *e = nil;
+    unsigned long r = ((unsigned long (*)(id, SEL, NSError **))objc_msgSend)(c, s, &e);
+    if (result) *result = r;
+    if (e && !quiet) OKLog(@"%@ failed: %@", sel, e);
+    return !e;
+}
+
+// For the enable/disable calls, which return BOOL (only the low byte is set).
+static BOOL OKSmartDo(id c, NSString *sel) {
+    SEL s = NSSelectorFromString(sel);
+    if (![c respondsToSelector:s]) return NO;
+    NSError *e = nil;
+    BOOL ok = ((BOOL (*)(id, SEL, NSError **))objc_msgSend)(c, s, &e);
+    if (!ok || e) OKLog(@"%@ failed: %@", sel, e);
+    return ok && !e;
+}
+
+static void OKApplyNoPause(NSDictionary *prefs, BOOL teardown) {
+    id c = OKSmartCharge();
+    if (!c) return;
+    BOOL want = !teardown && OKBool(prefs, @"chargeNoPause");
+    NSDictionary *was = [NSDictionary dictionaryWithContentsOfFile:OK_NOPAUSE_PATH] ?: @{};
+    NSMutableDictionary *ours = [was mutableCopy];
+    // name, read state, turn off, turn on
+    NSArray *features = @[ @[ @"OptimizedCharging", @"isSmartChargingCurrentlyEnabled:", @"disableSmartCharging:", @"enableSmartCharging:" ],
+                           @[ @"CleanEnergyCharging", @"isCECCurrentlyEnabled:", @"disableCEC:", @"enableCEC:" ] ];
+    for (NSArray *f in features) {
+        unsigned long state = 0;
+        if (!OKSmartCall(c, f[1], &state, YES)) continue;   // unsupported here
+        if (want && state != 0) {   // on, or only paused for today
+            if (OKSmartDo(c, f[2])) { ours[f[0]] = @YES; OKLog(@"turned off %@", f[0]); }
+        } else if (!want && [ours[f[0]] boolValue]) {
+            if (state == 0 && OKSmartDo(c, f[3])) OKLog(@"turned %@ back on", f[0]);
+            [ours removeObjectForKey:f[0]];
+        }
+    }
+    if (![ours isEqualToDictionary:was]) {
+        [[NSFileManager defaultManager] createDirectoryAtPath:OK_CONTAINERS_DIR withIntermediateDirectories:YES attributes:nil error:nil];
+        if (ours.count) [ours writeToFile:OK_NOPAUSE_PATH atomically:YES];
+        else [[NSFileManager defaultManager] removeItemAtPath:OK_NOPAUSE_PATH error:nil];
+    }
+}
+
+// PowerUI answers over XPC; keep those calls off the daemon's main queue.
+static void OKApplyNoPauseAsync(NSDictionary *prefs) {
+    static dispatch_queue_t q;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("com.okasi.okasikit.nopause", DISPATCH_QUEUE_SERIAL); });
+    dispatch_async(q, ^{ @autoreleasepool { OKApplyNoPause(prefs, NO); } });
+}
+
+static BOOL gDaemon;
+static int gWasPlugged = -1;
+static CFAbsoluteTime gKickAt;
+static int gKicks;
+
 static void OKApplyBattery(NSDictionary *prefs, BOOL teardown) {
     NSDictionary *b = OKBatteryProps();
     if (!b) return;
@@ -274,13 +358,40 @@ static void OKApplyBattery(NSDictionary *prefs, BOOL teardown) {
     } else if (level <= limit - 5 || gInhibited != 1) {
         OKBatteryInhibit(NO);   // charge back up to the limit
     }
-    // What the Battery page shows.
     BOOL plugged = [b[@"ExternalConnected"] boolValue];
+    NSDictionary *adapter = [b[@"AdapterDetails"] isKindOfClass:NSDictionary.class] ? b[@"AdapterDetails"] : nil;
+    BOOL wireless = plugged && [adapter[@"IsWireless"] boolValue];
+    BOOL noPause = !teardown && OKBool(prefs, @"chargeNoPause");
+    // Plugged in (wired or on a Qi pad): make sure iOS hasn't switched its own
+    // charging holds back on since, e.g. from Settings.
+    if (gDaemon && noPause && plugged && gWasPlugged == 0) OKApplyNoPauseAsync(prefs);
+    if (plugged != gWasPlugged) gKicks = 0;
+    gWasPlugged = plugged;
+    // Never Pause Charging: on power, below full, not held by the charge
+    // limit, yet not charging. Clear any leftover hold (ours or iOS's) and ask
+    // PowerUI to charge now, at most every two minutes. The battery's own heat
+    // protection still decides; this only undoes holds that software set.
+    BOOL held = enabled && gInhibited == 1;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (gDaemon && noPause && plugged && !held && level < 100 && ![b[@"IsCharging"] boolValue] && ![b[@"FullyCharged"] boolValue]
+        && now - gKickAt > 120) {
+        gKickAt = now;
+        gInhibitSetAt = 0;   // re-send "allowed" even if we think it's set
+        OKBatteryInhibit(NO);
+        id c = OKSmartCharge();
+        if (c) dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ OKSmartCall(c, @"temporarilyEnableCharging:", NULL, YES); });
+        if (gKicks++ < 3)
+            OKLog(@"on %@ power at %d%% but not charging (reason 0x%x): asked to resume", wireless ? @"wireless" : @"wired", level,
+                  [b[@"ChargerData"] isKindOfClass:NSDictionary.class] ? [b[@"ChargerData"][@"NotChargingReason"] unsignedIntValue] : 0);
+    }
+    // What the Battery page shows.
     NSDictionary *status = @{
         @"level": @(level),
         @"plugged": @(plugged),
+        @"wireless": @(wireless),
+        @"watts": adapter[@"Watts"] ?: @0,
         @"charging": @([b[@"IsCharging"] boolValue] && plugged && gInhibited != 1),
-        @"paused": @(enabled && gInhibited == 1 && plugged),
+        @"paused": @(held && plugged),
         @"temperature": @([b[@"Temperature"] doubleValue] / 100.0),
         @"cycles": b[@"CycleCount"] ?: @0,
         @"updated": [NSDate date],
@@ -383,6 +494,8 @@ static void OKApply(BOOL teardown) {
     OKApplyHotspot(prefs, teardown);
     OKApplyServices(prefs, teardown);
     OKApplyBattery(prefs, teardown);
+    if (gDaemon && !teardown) OKApplyNoPauseAsync(prefs);
+    else OKApplyNoPause(prefs, teardown);
 }
 
 // okctl containers list|new|switch|delete: the same edits SpringBoard's menu
@@ -457,6 +570,7 @@ int main(int argc, char *argv[]) {
             return 0;
         }
         if (![cmd isEqual:@"daemon"]) { fprintf(stderr, "usage: okctl daemon | apply | teardown | status | clean | battery | set <key> <value> | containers [list|new|switch|delete]\n"); return 1; }
+        gDaemon = YES;
 
         OKLog(@"okctl daemon starting");
         // Animation Speed's fastest option went from 3x to 2.5x: move old settings to it.

@@ -16,6 +16,8 @@
 	<true/>
 	<key>com.apple.private.persona-mgmt</key>
 	<true/>
+	<key>com.apple.powerui.smartcharging</key>
+	<true/>
 	<key>com.apple.private.iokit.battery</key>
 	<true/>
 	<key>com.apple.private.powersource-read</key>

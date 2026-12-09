@@ -16,7 +16,7 @@ One rootless jailbreak package, one Settings pane:
 | Notifications | Banners and Lock Screen notifications tinted with their app's icon colour | own implementation of the idea behind Velvet |
 | Lock Screen | Skip the Lock Screen: waking goes straight to the Home Screen (passcode still required when set) | own implementation |
 | Control Center | Wi-Fi / Bluetooth buttons turn the radio fully off instead of "until tomorrow" | own implementation of the idea behind RealCC |
-| Battery | Pause charging at a chosen level; turn off the charging chime | own implementation of the idea behind ChargeLimiter |
+| Battery | Pause charging at a chosen level; never let iOS pause charging (wired or Qi); MagSafe charging ring on any charger; turn off the charging chime | own implementations of the ideas behind ChargeLimiter and MagSafe Enabler |
 | Clean Up | Clear app caches, crash logs, downloaded packages and old temporary files | own implementation of the idea behind iCleaner |
 | Recommended | Links to Solid Glass and PoomSmart's SFSymbols in Sileo (they can't be bundled) | — |
 
@@ -146,6 +146,10 @@ With **Wi-Fi Turns Fully Off** / **Bluetooth Turns Fully Off**, tapping a lit Wi
 
 **Limit Charging** pauses charging at the chosen level (50–100%, in steps of 5) and resumes 5% below it. `okctl` sets `PredictiveChargingInhibit` on the battery service, the same switch Optimised Battery Charging uses, so the phone keeps running from the charger. It reacts to every battery event and rechecks once a minute; some batteries take up to two minutes to react. Charging is always allowed below 5%, and turning the option off (or uninstalling) allows it again. The page shows level, status, temperature and cycle count.
 
+**Never Pause Charging** (on by default) turns off iOS's Optimized Battery Charging and Clean Energy Charging through PowerUI's `PowerUISmartChargeClient` (`disableSmartCharging:` / `disableCEC:`, the calls the Settings app makes), so charging never waits at 80%, on a cable or a wireless (Qi) pad. `okctl` remembers which ones it turned off (`/var/jb/var/mobile/Library/OkasiKit/nopause.plist`) and turns those back on when the option is switched off or OkasiKit is removed; it re-checks on every plug-in in case they were switched back on in Settings. If the phone is on power, below 100%, not held by Limit Charging and still not charging, `okctl` re-sends "charging allowed" to the battery and calls `temporarilyEnableCharging:`, at most every two minutes (logged with the battery's `NotChargingReason`). The MagSafe Battery Pack limit and the battery's own heat protection are left alone: a phone that gets too hot on a wireless pad still pauses until it cools. Limit Charging wins when both are on. The Status row shows whether power comes from a cable or a wireless pad, and its wattage.
+
+**Charging Animation** shows the MagSafe charging ring from iPhone 12 and later (splash, bolt, battery level filling the ring, "xx % Charged") when power connects: Off, Wireless (only on a Qi pad) or All Chargers (default). SpringBoard draws that view when `CSPowerChangeObserver` reports a wireless internal charger and `CSLockScreenChargingSettings.wirelessChargingAnimationType` is 1, so `-update` reports one for the chargers the setting covers. On iPhones without MagSafe the ring sizes come out as 0 (they're defined per screen), so the ring, splash and bolt get iPhone 12 mini-like sizes, scaled to the screen width. Checked on an iPhone 8 on iOS 16.7.
+
 **Charging Sound** off skips SpringBoard's `-[SBUIController playChargingChimeIfAppropriate]`, so plugging in is silent; the screen still wakes. Accessory chimes (MagSafe cases and the like) are separate and unchanged.
 
 ### Clean Up
@@ -173,7 +177,7 @@ okctl battery                  # battery readings and the charge-limit state
 
 (`/var/jb/usr/libexec/okctl`, run as root. Close the app before switching from the command line.)
 
-Keys: `hotspotKeepAwake`, `hotspotVPN`, `hotspotProxy`, `hideOTABadge`, `blockOTA`, `perfEnabled`, `perf.<launchd label>`, `storeSpoofMode` (0 off, 1 MuffinStore, 2 all), `storeSpoofVersion`, `allowNewerApps`, `spoofVersionInApps`, `containersEnabled`, `keepAliveEnabled`, `animSpeed` (1, 1.5, 2, 3), `animNoFlyIn`, `animNoJiggle`, `tvLock`, `popOutButtons`, `bannerTint`, `bannerTintStrength` (0.1–0.8), `bannerBorder`, `ccWifiOff`, `ccBluetoothOff`, `chargeLimitEnabled`, `chargeLimit` (50–100), `cleanAppCaches`, `cleanLogs`, `cleanAptCache`, `cleanTmp`. Kept apps are the `keepAliveApps` array.
+Keys: `hotspotKeepAwake`, `hotspotVPN`, `hotspotProxy`, `hideOTABadge`, `blockOTA`, `perfEnabled`, `perf.<launchd label>`, `storeSpoofMode` (0 off, 1 MuffinStore, 2 all), `storeSpoofVersion`, `allowNewerApps`, `spoofVersionInApps`, `containersEnabled`, `keepAliveEnabled`, `animSpeed` (1, 1.5, 2, 3), `animNoFlyIn`, `animNoJiggle`, `tvLock`, `popOutButtons`, `bannerTint`, `bannerTintStrength` (0.1–0.8), `bannerBorder`, `ccWifiOff`, `ccBluetoothOff`, `chargeLimitEnabled`, `chargeLimit` (50–100), `chargeNoPause`, `magsafeAnimation` (0 off, 1 wireless, 2 all chargers), `chargeSound`, `cleanAppCaches`, `cleanLogs`, `cleanAptCache`, `cleanTmp`. Kept apps are the `keepAliveApps` array.
 
 Settings are stored in `/var/jb/var/mobile/Library/OkasiKit/settings.plist`, written synchronously by the pane and `okctl set`, which every component reads. cfprefsd's own copy is only used to migrate older installs: it is flushed late, and Dopamine keeps it in a different place for different processes.
 

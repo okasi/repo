@@ -48,6 +48,56 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
+			<string>Turns off iOS's Optimized Battery Charging and Clean Energy Charging, so charging never waits at 80%, on a cable or a wireless (Qi) pad. If charging stops while on power, OkasiKit restarts it. Limit Charging still applies when on, and a phone that gets too hot still pauses until it cools: that's the battery's own protection.</string>
+			<key>label</key>
+			<string>Always Charge</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>chargeNoPause</string>
+			<key>label</key>
+			<string>Never Pause Charging</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>The MagSafe charging ring from iPhone 12 and later, with the battery level filling the ring, whenever you connect power. Wireless shows it only on a Qi pad.</string>
+			<key>label</key>
+			<string>Charging Animation</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSegmentCell</string>
+			<key>default</key>
+			<integer>2</integer>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>magsafeAnimation</string>
+			<key>validTitles</key>
+			<array>
+				<string>Off</string>
+				<string>Wireless</string>
+				<string>All Chargers</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+				<integer>2</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
 			<string>Turn off to plug in quietly: no chime when the phone starts charging. The screen still lights up.</string>
 			<key>label</key>
 			<string>Sound</string>

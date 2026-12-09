@@ -47,8 +47,8 @@ static NSDictionary<NSString *, OKSection *> *OKSections(void) {
                                          blurb:@"Banners and Lock Screen notifications wear their app's colours."],
             @"controlcenter": [OKSection title:@"Control Center" subtitle:@"Real Wi-Fi & Bluetooth off" symbol:@"switch.2" color:0x7FA8FF color2:0x3D5AFE plist:@"ControlCenter"
                                          blurb:@"Make the Wi-Fi and Bluetooth buttons actually switch the radios off."],
-            @"battery": [OKSection title:@"Battery" subtitle:@"Charge limit · charging sound" symbol:@"battery.75" color:0xB4F05A color2:0x34C759 plist:@"Battery"
-                                   blurb:@"Stop charging at a level you choose, and plug in without the chime."],
+            @"battery": [OKSection title:@"Battery" subtitle:@"Charge limit · always charge · MagSafe ring" symbol:@"battery.75" color:0xB4F05A color2:0x34C759 plist:@"Battery"
+                                   blurb:@"Stop charging at a level you choose, or never let iOS pause it, with the MagSafe charging ring and an optional silent plug-in."],
             @"cleanup": [OKSection title:@"Clean Up" subtitle:@"Caches · logs · leftovers" symbol:@"sparkles" color:0x6FD8FF color2:0x1E9BEF plist:@"CleanUp"
                                    blurb:@"Clear caches, crash logs and leftover downloads in one tap."],
             @"extras": [OKSection title:@"Recommended" subtitle:@"Solid Glass · SFSymbols" symbol:@"star.fill" color:0xFFD54F color2:0xFFA000 plist:@"Extras"
@@ -128,7 +128,7 @@ static NSString *OKBytes(unsigned long long b) {
     }
 
     PSSpecifier *about = [PSSpecifier groupSpecifierWithName:nil];
-    [about setProperty:[NSString stringWithFormat:@"OkasiKit %s by okasi · GPL-3.0\n\nAntiDarkSword by EolnMsuk · ios-hotspot-vpn-keepalive by maliv2 · MuffinStore by mineek · version spoof idea from appstoretroller · service list from flylarb/iOS-Performance-Tweaks · Containers inspired by Crane (opa334) · Animations, Keep Running, Notifications, Control Center, Battery and Clean Up are OkasiKit's own takes on Speedster, TVLock, PopOutButtons, Immortalizer, Velvet, RealCC, ChargeLimiter and iCleaner.", OK_VERSION] forKey:@"footerText"];
+    [about setProperty:[NSString stringWithFormat:@"OkasiKit %s by okasi · GPL-3.0\n\nAntiDarkSword by EolnMsuk · ios-hotspot-vpn-keepalive by maliv2 · MuffinStore by mineek · version spoof idea from appstoretroller · service list from flylarb/iOS-Performance-Tweaks · Containers inspired by Crane (opa334) · Animations, Keep Running, Notifications, Control Center, Battery and Clean Up are OkasiKit's own takes on Speedster, TVLock, PopOutButtons, Immortalizer, Velvet, RealCC, ChargeLimiter, MagSafe Enabler and iCleaner.", OK_VERSION] forKey:@"footerText"];
     [about setProperty:@1 forKey:@"footerAlignment"];
     [specs addObject:about];
 
@@ -375,7 +375,7 @@ static long OKLimitStep(float v) { return MIN(100, MAX(50, lroundf(v / 5) * 5));
     if (feat) {
         NSDictionary *need = @{ @"animSpeed": @"speed", @"animNoFlyIn": @"flyIn", @"animNoJiggle": @"jiggle", @"tvLock": @"tvLock",
                                 @"popOutButtons": @"popOut", @"keepAliveEnabled": @"keepAlive", @"bannerTint": @"banners",
-                                @"bannerBorder": @"banners", @"bannerTintStrength": @"banners", @"ccWifiOff": @"ccWifi", @"ccBluetoothOff": @"ccBluetooth", @"themingEnabled": @"themes", @"chargeSound": @"chargeSound", @"skipLockScreen": @"skipLock" };
+                                @"bannerBorder": @"banners", @"bannerTintStrength": @"banners", @"ccWifiOff": @"ccWifi", @"ccBluetoothOff": @"ccBluetooth", @"themingEnabled": @"themes", @"chargeSound": @"chargeSound", @"magsafeAnimation": @"magsafe", @"skipLockScreen": @"skipLock" };
         NSMutableArray *missing = [NSMutableArray array];
         for (PSSpecifier *s in specs) {
             NSString *f = need[[s propertyForKey:@"key"] ?: @""];
@@ -583,6 +583,10 @@ static UIImage *OKRowIcon(UIImage *src, UIColor *fill, NSString *symbol) {
     NSDictionary *b = [NSDictionary dictionaryWithContentsOfFile:OK_BATTERY_PATH];
     if (!b) return @[];
     NSString *state = [b[@"paused"] boolValue] ? @"Paused at Limit" : [b[@"charging"] boolValue] ? @"Charging" : [b[@"plugged"] boolValue] ? @"Not Charging" : @"On Battery";
+    if ([b[@"plugged"] boolValue]) {   // which charger: "Charging · Wireless 5 W"
+        NSString *kind = [b[@"wireless"] boolValue] ? @"Wireless" : @"Cable";
+        state = [b[@"watts"] intValue] > 0 ? [NSString stringWithFormat:@"%@ · %@ %d W", state, kind, [b[@"watts"] intValue]] : [NSString stringWithFormat:@"%@ · %@", state, kind];
+    }
     return @[ [PSSpecifier groupSpecifierWithName:@"Now"],
               [self valueRow:@"Level" value:[NSString stringWithFormat:@"%@%%", b[@"level"]]],
               [self valueRow:@"Status" value:state],
