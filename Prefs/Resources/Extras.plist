@@ -8,7 +8,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Solid Glass gives app icons a Liquid Glass look. It’s a theme: install it, then turn it on in OkasiKit → Themes.</string>
+			<string>Solid Glass 27 is installed along with OkasiKit; pick Default (iOS 27) in OkasiKit → Themes. This opens its repo in Sileo, for its updates and other themes.</string>
 			<key>label</key>
 			<string>Theme</string>
 		</dict>

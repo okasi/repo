@@ -65,7 +65,7 @@
     {
      "class": "DepictionTableTextView",
      "title": "Version",
-     "text": "1.6.0"
+     "text": "1.6.1"
     },
     {
      "class": "DepictionTableTextView",
@@ -88,6 +88,15 @@
    "tabname": "Changelog",
    "class": "DepictionStackView",
    "views": [
+    {
+     "class": "DepictionSubheaderView",
+     "title": "1.6.1",
+     "useBoldText": true
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "- Icon themes come with it: Solid Glass 27 (Default (iOS 27)) is installed automatically right after OkasiKit, from iVintageLover's repo.\n- Fixed settings not taking effect on a fresh install (e.g. Animation Speed): Settings couldn't save into OkasiKit's settings folder. Updating fixes the folder and brings over what you had already changed.\n- The battery Stop At slider can be dragged again."
+    },
     {
      "class": "DepictionSubheaderView",
      "title": "1.6.0",

@@ -598,11 +598,20 @@ static UIImage *OKRowIcon(UIImage *src, UIColor *fill, NSString *symbol) {
     NSString *key = [specifier propertyForKey:@"key"];
     if ([key isEqual:@"perfEnabled"] || [key isEqual:@"chargeLimitEnabled"] || [key isEqual:@"bannerTint"] || [key isEqual:@"themingEnabled"]) [self reloadSpecifiers];
     if ([key isEqual:@"chargeLimit"]) {
-        // Sliders report every step; keep whole numbers and refresh the "Stop At" row.
-        OKWriteSetting(key, @(lround([value doubleValue])));
-        [self reloadSpecifiers];
+        // Sliders report every step while dragging: keep whole numbers and
+        // update only the "Stop At" row. Reloading the page here would swap
+        // the slider out from under the finger and end the drag.
+        long v = lround([value doubleValue]);
+        OKWriteSetting(key, @(v));
+        for (PSSpecifier *s in _specifiers) {
+            if (![s.name isEqual:@"Stop At"]) continue;
+            [s setProperty:[NSString stringWithFormat:@"%ld%%", v] forKey:@"okValue"];
+            [self reloadSpecifier:s animated:NO];
+            break;
+        }
+        return;
     }
-    if ([key hasPrefix:@"chargeLimit"])   // okctl rewrites battery.plist; show the new state
+    if ([key isEqual:@"chargeLimitEnabled"])   // okctl rewrites battery.plist; show the new state
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self reloadSpecifiers]; });
 }
 
