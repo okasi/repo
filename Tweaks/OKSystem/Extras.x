@@ -336,6 +336,9 @@ static void XPop(XButton b, BOOL down) {
     if (!XButtonGeometry(b, &c, &len, &right)) return;
     if (!xPopWindow) {
         xPopWindow = XOverlayWindow(40);
+        // Above everything SpringBoard shows (banners, Control Center, the
+        // volume HUD, alerts), so a bulge is never drawn underneath.
+        xPopWindow.windowLevel = 10000000;
         xBulges = [NSMutableDictionary dictionary];
     }
     xPopWindow.hidden = NO;
@@ -362,52 +365,140 @@ static void XPop(XButton b, BOOL down) {
     [shape addAnimation:a forKey:@"bulge"];
 }
 
-// Out for as long as the button is held (checked every 30 ms), and at least
-// briefly for a quick click.
-static NSMutableSet<NSNumber *> *xHolding;
-static BOOL xSideDown;
-static void XPopWhileHeld(XButton b, BOOL (^held)(void)) {
-    if (!xHolding) xHolding = [NSMutableSet set];
-    if ([xHolding containsObject:@(b)]) return;
-    [xHolding addObject:@(b)];
-    XPop(b, YES);
-    CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
-    [NSTimer scheduledTimerWithTimeInterval:0.03 repeats:YES block:^(NSTimer *t) {
-        CFAbsoluteTime age = CFAbsoluteTimeGetCurrent() - t0;
-        if ((held() && age < 60) || age < 0.15) return;
-        [t invalidate];
-        [xHolding removeObject:@(b)];
-        XPop(b, NO);
-    }];
+// Every source SpringBoard offers reports into one state machine per button.
+// The sources overlap on purpose (which ones fire depends on iOS version and
+// on what's on screen), so a duplicate down or up is simply ignored:
+//   volume: SBVolumeHardwareButton's per-press logging calls (down and up),
+//           its press recognisers, and SpringBoard's physical-button events
+//   side:   SBLockHardwareButton's per-press logging call (down and up), its
+//           button-down recogniser, and its isButtonDown state
+// A bulge stays out while its button is held and at least briefly for a quick
+// click. A watchdog lets the side bulge go once the button reports it's up,
+// even if no release event arrived, and caps a volume hold that never
+// reported its release.
+static BOOL xDown[4];
+static CFAbsoluteTime xDownAt[4];
+static NSTimer *xWatch[4];
+static __weak id xLockButton;
+static const CFTimeInterval kXMinOut = 0.15;
+
+static void XRelease(XButton b) {
+    [xWatch[b] invalidate];
+    xWatch[b] = nil;
+    XPop(b, NO);
+}
+
+static BOOL XLockReallyDown(void) {
+    id lb = xLockButton;
+    return lb && [lb respondsToSelector:@selector(isButtonDown)] && ((BOOL (*)(id, SEL))objc_msgSend)(lb, @selector(isButtonDown));
+}
+
+static void XButtonState(XButton b, BOOL down) {
+    if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(), ^{ XButtonState(b, down); }); return; }
+    if (!XB(@"popOutButtons")) {
+        if (xDown[b]) { xDown[b] = NO; XRelease(b); }
+        return;
+    }
+    if (down == xDown[b]) return;
+    xDown[b] = down;
+    if (down) {
+        xDownAt[b] = CFAbsoluteTimeGetCurrent();
+        XPop(b, YES);
+        [xWatch[b] invalidate];
+        CFAbsoluteTime t0 = xDownAt[b];
+        __block BOOL sawDown = b == XButtonSide && XLockReallyDown();
+        __block int upTicks = 0;
+        xWatch[b] = [NSTimer scheduledTimerWithTimeInterval:0.05 repeats:YES block:^(NSTimer *t) {
+            CFAbsoluteTime age = CFAbsoluteTimeGetCurrent() - t0;
+            BOOL stale = NO;
+            if (b == XButtonSide) {
+                // Trust the button's own state only once it has shown "down"
+                // for this press; then 3 "up" readings in a row (150 ms) end it.
+                BOOL now = XLockReallyDown();
+                if (now) { sawDown = YES; upTicks = 0; }
+                else if (sawDown) upTicks++;
+                stale = (sawDown && upTicks >= 3) || (!sawDown && age > 10);
+            } else {
+                stale = age > 30;   // a volume release that never arrived
+            }
+            if (age > 120 || stale) { xDown[b] = NO; XRelease(b); }
+        }];
+        return;
+    }
+    // Up: let a quick click still show the bulge briefly.
+    CFTimeInterval held = CFAbsoluteTimeGetCurrent() - xDownAt[b];
+    [xWatch[b] invalidate];
+    xWatch[b] = nil;
+    if (held >= kXMinOut) { XPop(b, NO); return; }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((kXMinOut - held) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!xDown[b]) XPop(b, NO);
+    });
+}
+
+static void XReleaseAll(void) {
+    for (XButton b = XButtonVolumeUp; b <= XButtonRinger; b++) if (xDown[b]) { xDown[b] = NO; XRelease(b); }
 }
 
 static void XPopTap(XButton b) {
+    if (!XB(@"popOutButtons")) return;
     XPop(b, YES);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ XPop(b, NO); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ XPop(b, NO); });
+}
+
+// A recogniser's state as down (began/changed) or up (ended/cancelled/failed).
+static int XRecognizerDown(id g) {
+    if (![g respondsToSelector:@selector(state)]) return -1;
+    long st = ((long (*)(id, SEL))objc_msgSend)(g, @selector(state));
+    if (st == 1 || st == 2) return 1;
+    if (st >= 3) return 0;
+    return -1;
 }
 
 %group PopOut
 %hook SpringBoard
 - (BOOL)_handlePhysicalButtonEvent:(UIPressesEvent *)event {
-    if (XB(@"popOutButtons")) {
-        UIPress *p = nil;
-        if ([event respondsToSelector:@selector(_lastPreparedPress)]) p = [event _lastPreparedPress];            // iOS 17+
-        if (!p && [event respondsToSelector:@selector(_triggeringPhysicalButton)]) p = [event _triggeringPhysicalButton];
-        if (p.type == 102 || p.type == 103) XPop(p.type == 102 ? XButtonVolumeUp : XButtonVolumeDown, p.force >= 0.5);
+    UIPress *p = nil;
+    if ([event respondsToSelector:@selector(_lastPreparedPress)]) p = [event _lastPreparedPress];            // iOS 17+
+    if (!p && [event respondsToSelector:@selector(_triggeringPhysicalButton)]) p = [event _triggeringPhysicalButton];
+    if (p.type == 102 || p.type == 103) {
+        XButton b = p.type == 102 ? XButtonVolumeUp : XButtonVolumeDown;
+        if (p.phase == UIPressPhaseBegan) XButtonState(b, YES);
+        else if (p.phase == UIPressPhaseEnded || p.phase == UIPressPhaseCancelled) XButtonState(b, NO);
     }
     return %orig;
 }
 %end
 %hook SBLockHardwareButton
-- (void)buttonDown:(id)event {
+- (void)buttonDown:(id)g {
+    xLockButton = self;
     %orig;
-    // SpringBoard calls this with the press recogniser: state 1 when the
-    // button goes down, 3 (or cancelled/failed) when it comes back up.
-    long state = [event respondsToSelector:@selector(state)] ? ((long (*)(id, SEL))objc_msgSend)(event, @selector(state)) : 1;
-    xSideDown = state == 1 || state == 2;
-    if (state != 1 || !XB(@"popOutButtons")) return;
-    XPopWhileHeld(XButtonSide, ^BOOL { return xSideDown; });
+    int d = XRecognizerDown(g);
+    if (d >= 0) XButtonState(XButtonSide, d);
 }
+%end
+%end
+
+%group PopOutLockLog
+%hook SBLockHardwareButton
+- (void)_reportAggdLoggingForButtonEventIsDownEvent:(BOOL)down {
+    xLockButton = self;
+    %orig;
+    XButtonState(XButtonSide, down);
+}
+%end
+%end
+
+%group PopOutVolumeLog
+%hook SBVolumeHardwareButton
+- (void)_aggdLogVolumeIncreaseButtonDown:(BOOL)down { %orig; XButtonState(XButtonVolumeUp, down); }
+- (void)_aggdLogVolumeDecreaseButtonDown:(BOOL)down { %orig; XButtonState(XButtonVolumeDown, down); }
+%end
+%end
+
+%group PopOutVolumePress
+%hook SBVolumeHardwareButton
+- (void)volumeIncreasePress:(id)g { %orig; int d = XRecognizerDown(g); if (d >= 0) XButtonState(XButtonVolumeUp, d); }
+- (void)volumeDecreasePress:(id)g { %orig; int d = XRecognizerDown(g); if (d >= 0) XButtonState(XButtonVolumeDown, d); }
 %end
 %end
 
@@ -415,7 +506,7 @@ static void XPopTap(XButton b) {
 %hook SpringBoard
 - (void)_ringerChanged:(void *)event {
     %orig;
-    if (XB(@"popOutButtons")) XPopTap(XButtonRinger);
+    XPopTap(XButtonRinger);
 }
 %end
 %end
@@ -424,7 +515,7 @@ static void XPopTap(XButton b) {
 %hook SpringBoard
 - (void)_handleRingerSwitchEvent:(void *)event {
     %orig;
-    if (XB(@"popOutButtons")) XPopTap(XButtonRinger);
+    XPopTap(XButtonRinger);
 }
 %end
 %end
@@ -722,6 +813,8 @@ void OKThemesInit(NSMutableDictionary *features);
     notify_register_dispatch("com.okasi.okasikit/preview-tv", &token, dispatch_get_main_queue(), ^(int t) {
         if (!xTVBusy && dlsym(RTLD_DEFAULT, "_UICreateScreenUIImage")) XTVPlay(nil);
     });
+    // Screen off: no bulge may be left out.
+    notify_register_dispatch("com.apple.springboard.hasBlankedScreen", &token, dispatch_get_main_queue(), ^(int t) { XReleaseAll(); });
     notify_register_dispatch("com.okasi.okasikit/preview-popout", &token, dispatch_get_main_queue(), ^(int t) {
         for (XButton b = XButtonVolumeUp; b <= XButtonRinger; b++) XPop(b, YES);
         XAfter(1.4, ^{ for (XButton b = XButtonVolumeUp; b <= XButtonRinger; b++) XPop(b, NO); });
@@ -754,6 +847,11 @@ void OKThemesInit(NSMutableDictionary *features);
         && XHas(@"SBLockHardwareButton", @selector(buttonDown:), NO, "v@")
 ) {
         %init(PopOut);
+        if (XHas(@"SBLockHardwareButton", @selector(_reportAggdLoggingForButtonEventIsDownEvent:), NO, "vB")) %init(PopOutLockLog);
+        if (XHas(@"SBVolumeHardwareButton", @selector(_aggdLogVolumeIncreaseButtonDown:), NO, "vB")
+            && XHas(@"SBVolumeHardwareButton", @selector(_aggdLogVolumeDecreaseButtonDown:), NO, "vB")) %init(PopOutVolumeLog);
+        if (XHas(@"SBVolumeHardwareButton", @selector(volumeIncreasePress:), NO, "v@")
+            && XHas(@"SBVolumeHardwareButton", @selector(volumeDecreasePress:), NO, "v@")) %init(PopOutVolumePress);
         if (XHas(@"SpringBoard", @selector(_ringerChanged:), NO, "v^")) %init(PopOutRinger16);
         else if (XHas(@"SpringBoard", @selector(_handleRingerSwitchEvent:), NO, NULL)) %init(PopOutRinger18);
         XFeature(@"popOut");
