@@ -18,7 +18,7 @@ One rootless jailbreak package, one Settings pane:
 | Control Center | Wi-Fi / Bluetooth buttons turn the radio fully off instead of "until tomorrow" | own implementation of the idea behind RealCC |
 | Battery | Pause charging at a chosen level; turn off the charging chime | own implementation of the idea behind ChargeLimiter |
 | Clean Up | Clear app caches, crash logs, downloaded packages and old temporary files | own implementation of the idea behind iCleaner |
-| Recommended | Links to Filza, Solid Glass and PoomSmart's SFSymbols in Sileo (they can't be bundled) | — |
+| Recommended | Links to Solid Glass and PoomSmart's SFSymbols in Sileo (they can't be bundled) | — |
 
 ### Compatibility
 

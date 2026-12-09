@@ -1,6 +1,6 @@
 Package: com.okasi.okasikit
 Name: OkasiKit
-Version: 1.5.9
+Version: 1.6.0
 Architecture: iphoneos-arm64
 Description: AntiDarkSword exploit mitigation, Personal Hotspot keep-awake and VPN sharing, OTA blocking, newer-iOS App Store apps, per-app data containers, keep-running apps, faster animations with TV lock and button pop-outs, Anemone-compatible icon themes, app-coloured notifications, real Control Center Wi-Fi/Bluetooth off, a charge limit and silent charging, background-service trimming and clean up, in one package.
 Maintainer: okasi
@@ -11,7 +11,6 @@ Depiction: https://okasi.github.io/repo/depictions/com.okasi.okasikit.html
 SileoDepiction: https://okasi.github.io/repo/depictions/com.okasi.okasikit.json
 Icon: https://okasi.github.io/repo/CydiaIcon.png
 Depends: firmware (>= 15.0), mobilesubstrate, preferenceloader, com.opa334.altlist, python3
-Recommends: com.tigisoftware.filza
 Conflicts: com.eolnmsuk.antidarksword, dev.mineek.appstoretroller
 Replaces: com.eolnmsuk.antidarksword
 Provides: com.eolnmsuk.antidarksword, com.anemonetheming.anemone (= 3.0)

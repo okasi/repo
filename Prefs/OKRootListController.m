@@ -51,7 +51,7 @@ static NSDictionary<NSString *, OKSection *> *OKSections(void) {
                                    blurb:@"Stop charging at a level you choose, and plug in without the chime."],
             @"cleanup": [OKSection title:@"Clean Up" subtitle:@"Caches · logs · leftovers" symbol:@"sparkles" color:0x6FD8FF color2:0x1E9BEF plist:@"CleanUp"
                                    blurb:@"Clear caches, crash logs and leftover downloads in one tap."],
-            @"extras": [OKSection title:@"Recommended" subtitle:@"Filza · Solid Glass · SFSymbols" symbol:@"star.fill" color:0xFFD54F color2:0xFFA000 plist:@"Extras"
+            @"extras": [OKSection title:@"Recommended" subtitle:@"Solid Glass · SFSymbols" symbol:@"star.fill" color:0xFFD54F color2:0xFFA000 plist:@"Extras"
                                   blurb:@"Great companions OkasiKit can't include, one tap away in Sileo."],
         };
     });
@@ -590,7 +590,6 @@ static UIImage *OKRowIcon(UIImage *src, UIColor *fill, NSString *symbol) {
 }
 - (void)previewTV { notify_post("com.okasi.okasikit/preview-tv"); }
 - (void)previewPopOut { notify_post("com.okasi.okasikit/preview-popout"); }
-- (void)getFilza { [self openSileo:@"sileo://package/com.tigisoftware.filza"]; }
 - (void)getSolidGlass { [self openSileo:@"sileo://source/https://ivintagelover.github.io/repo/"]; }
 - (void)getSFSymbols { [self openSileo:@"sileo://source/https://poomsmart.github.io/repo/"]; }
 
