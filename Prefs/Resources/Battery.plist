@@ -68,6 +68,38 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
+			<string>Charges more slowly on a wireless (Qi) pad, so the phone stays cooler and doesn't hit the battery's heat cut-off, which pauses charging. Uses the same control iOS uses to slow charging when the phone is warm: OkasiKit only ever makes it slower, never faster than iOS wants. Cables always charge at full speed. Charging Power below shows the effect.</string>
+			<key>label</key>
+			<string>Wireless Charging Speed</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSegmentCell</string>
+			<key>default</key>
+			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>wirelessRate</string>
+			<key>validTitles</key>
+			<array>
+				<string>Full</string>
+				<string>Gentle</string>
+				<string>Slow</string>
+				<string>Slowest</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>3</integer>
+				<integer>5</integer>
+				<integer>7</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
 			<string>The MagSafe charging ring from iPhone 12 and later, with the battery level filling the ring, whenever you connect power. Wireless shows it only on a Qi pad.</string>
 			<key>label</key>
 			<string>Charging Animation</string>

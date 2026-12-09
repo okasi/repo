@@ -65,7 +65,7 @@
     {
      "class": "DepictionTableTextView",
      "title": "Version",
-     "text": "1.6.7"
+     "text": "1.6.8"
     },
     {
      "class": "DepictionTableTextView",
@@ -88,6 +88,15 @@
    "tabname": "Changelog",
    "class": "DepictionStackView",
    "views": [
+    {
+     "class": "DepictionSubheaderView",
+     "title": "1.6.8",
+     "useBoldText": true
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "- Battery: **Wireless Charging Speed** (Full, Gentle, Slow, Slowest) charges more slowly on a wireless (Qi) pad, so the phone stays cooler and doesn't hit the battery's heat cut-off. It uses the control iOS itself uses to slow charging when warm, and only ever makes charging slower. Cables still charge at full speed.\n- The Battery page shows the power going into the battery."
+    },
     {
      "class": "DepictionSubheaderView",
      "title": "1.6.7",
