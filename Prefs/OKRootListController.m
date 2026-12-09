@@ -172,7 +172,7 @@ static NSString *OKBytes(unsigned long long b) {
     }
     if ([sid isEqual:@"keeprunning"]) {
         NSUInteger n = [p[@"keepAliveApps"] isKindOfClass:NSArray.class] ? [p[@"keepAliveApps"] count] : 0;
-        return !OKBool(p, @"keepAliveEnabled") ? @"Off" : n ? [NSString stringWithFormat:@"%lu App%@", (unsigned long)n, n == 1 ? @"" : @"s"] : @"None";
+        return (p[@"keepAliveEnabled"] && !OKBool(p, @"keepAliveEnabled")) ? @"Off" : n ? [NSString stringWithFormat:@"%lu App%@", (unsigned long)n, n == 1 ? @"" : @"s"] : @"None";
     }
     if ([sid isEqual:@"animations"]) {
         double sp = [p[@"animSpeed"] doubleValue];
@@ -231,7 +231,7 @@ static NSString *OKBytes(unsigned long long b) {
     NSDictionary *S = OKSections();
     NSMutableDictionary *on = [p mutableCopy];
     on[@"_fast"] = @([p[@"animSpeed"] doubleValue] > 1.01);
-    on[@"_kept"] = @(OKBool(p, @"keepAliveEnabled") && [p[@"keepAliveApps"] isKindOfClass:NSArray.class] && [p[@"keepAliveApps"] count] > 0);
+    on[@"_kept"] = @((!p[@"keepAliveEnabled"] || OKBool(p, @"keepAliveEnabled")) && [p[@"keepAliveApps"] isKindOfClass:NSArray.class] && [p[@"keepAliveApps"] count] > 0);
     NSArray *defs = @[
         @[ @"Hotspot", @"personalhotspot", @"hotspotKeepAwake", @"hotspot" ],
         @[ @"VPN Share", @"lock.shield.fill", @"hotspotVPN", @"hotspot" ],

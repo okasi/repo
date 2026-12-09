@@ -21,6 +21,48 @@ static os_log_t xLog;
 static NSDictionary *xPrefs;
 static double xSpeed = 1;
 static NSSet<NSString *> *xKeep;
+static NSSet<NSString *> *xKeepVPN;   // VPN apps, kept running while "Share VPN with Hotspot" is on
+
+// The apps that own this phone's VPN configurations: each VPN configuration stores its app's bundle
+// identifier as "PluginType" (NSKeyedArchiver plist, readable by mobile).
+extern uint32_t _CFKeyedArchiverUIDGetValue(CFTypeRef uid);
+extern CFTypeID _CFKeyedArchiverUIDGetTypeID(void);
+static NSSet<NSString *> *XVPNApps(void) {
+    NSData *d = [NSData dataWithContentsOfFile:@"/var/preferences/com.apple.networkextension.plist"];
+    NSDictionary *root = d ? [NSPropertyListSerialization propertyListWithData:d options:0 format:NULL error:nil] : nil;
+    NSArray *objs = [root isKindOfClass:NSDictionary.class] ? root[@"$objects"] : nil;
+    if (![objs isKindOfClass:NSArray.class]) return [NSSet set];
+    NSMutableSet *apps = [NSMutableSet set];
+    CFTypeID uidType = _CFKeyedArchiverUIDGetTypeID();
+    id (^deref)(id) = ^id(id v) {   // archive references (UIDs) point into $objects
+        if (!v || CFGetTypeID((__bridge CFTypeRef)v) != uidType) return v;
+        uint32_t idx = _CFKeyedArchiverUIDGetValue((__bridge CFTypeRef)v);
+        return idx < objs.count ? objs[idx] : nil;
+    };
+    id (^lookup)(NSDictionary *, NSString *) = ^id(NSDictionary *o, NSString *key) {
+        id v = o[key];   // a coded object's own key
+        NSArray *keys = o[@"NS.keys"], *vals = o[@"NS.objects"];   // or an archived dictionary
+        if (!v && [keys isKindOfClass:NSArray.class] && [vals isKindOfClass:NSArray.class] && keys.count == vals.count)
+            for (NSUInteger i = 0; i < keys.count; i++)
+                if ([deref(keys[i]) isEqual:key]) { v = vals[i]; break; }
+        v = deref(v);
+        return [v isKindOfClass:NSString.class] && [v length] && ![v hasPrefix:@"com.apple."] ? v : nil;
+    };
+    for (id o in objs) {
+        if (![o isKindOfClass:NSDictionary.class]) continue;
+        NSString *app = lookup(o, @"PluginType");   // the VPN's app
+        if (app) [apps addObject:app];
+        NSString *ext = lookup(o, @"ProviderBundleIdentifier");   // its packet-tunnel extension
+        if (ext) {
+            id proxy = [NSClassFromString(@"LSPlugInKitProxy") respondsToSelector:@selector(pluginKitProxyForIdentifier:)]
+                ? [NSClassFromString(@"LSPlugInKitProxy") performSelector:@selector(pluginKitProxyForIdentifier:) withObject:ext] : nil;
+            id bundle = [proxy respondsToSelector:@selector(containingBundle)] ? [proxy performSelector:@selector(containingBundle)] : nil;
+            NSString *bid = [bundle respondsToSelector:@selector(bundleIdentifier)] ? [bundle performSelector:@selector(bundleIdentifier)] : nil;
+            if (bid.length) [apps addObject:bid];
+        }
+    }
+    return apps;
+}
 
 static void XReapplySpeed(void);
 
@@ -33,6 +75,7 @@ static void XLoadPrefs(void) {
         xPrefs = p;
         xSpeed = (s >= 0.25 && s <= 10) ? MIN(s, OK_MAX_SPEED) : 1;
         xKeep = [NSSet setWithArray:[keep isKindOfClass:NSArray.class] ? keep : @[]];
+        xKeepVPN = OKBool(p, @"hotspotVPN") ? XVPNApps() : [NSSet set];
         if (xSpeed != old) XReapplySpeed();
     };
     // At launch this must be set before SpringBoard creates its settings objects.
@@ -550,6 +593,9 @@ static int XRecognizerDown(id g) {
 
 #define XKEEP_SHORTCUT @"com.okasi.okasikit.keeprunning"
 
+// "Keep Apps Running" defaults to on (as in its Settings page) until the user turns it off.
+static BOOL XKeepOn(void) { id v = xPrefs[@"keepAliveEnabled"]; return v ? [v boolValue] : YES; }
+
 static BOOL XIsForeground(id settings) {
     return [settings respondsToSelector:@selector(isForeground)] && ((BOOL (*)(id, SEL))objc_msgSend)(settings, @selector(isForeground));
 }
@@ -558,9 +604,11 @@ static BOOL XIsForeground(id settings) {
 // context. For kept apps, drop that one update: the scene stays foreground,
 // so RunningBoard keeps the app running instead of suspending it.
 static BOOL XKeepBlocks(FBScene *scene, id settings, id ctx) {
-    if (ctx || !XB(@"keepAliveEnabled") || !xKeep.count) return NO;
+    if (ctx || (!xKeep.count && !xKeepVPN.count)) return NO;
     NSString *bid = scene.clientProcess.bundleIdentifier;
-    if (!bid || ![xKeep containsObject:bid]) return NO;
+    if (!bid) return NO;
+    BOOL kept = (XKeepOn() && [xKeep containsObject:bid]) || [xKeepVPN containsObject:bid];
+    if (!kept) return NO;
     return !XIsForeground(settings) && XIsForeground(scene.settings);
 }
 
@@ -569,7 +617,7 @@ static void XSetKept(NSString *bid, BOOL keep) {
     [apps removeObject:bid];
     if (keep) [apps addObject:bid];
     OKWriteSetting(@"keepAliveApps", apps);
-    if (keep && !OKBool(xPrefs, @"keepAliveEnabled")) OKWriteSetting(@"keepAliveEnabled", @YES);
+    if (keep && !XKeepOn()) OKWriteSetting(@"keepAliveEnabled", @YES);
     notify_post(OK_NOTIFY_APPLY);
 }
 
@@ -591,7 +639,7 @@ static void XSetKept(NSString *bid, BOOL keep) {
 - (NSArray *)applicationShortcutItems {
     NSArray *items = %orig;
     NSString *bid = [self applicationBundleIdentifierForShortcuts];
-    if (!XB(@"keepAliveEnabled") || !bid.length) return items;
+    if (!XKeepOn() || !bid.length) return items;
     LSApplicationProxy *p = [%c(LSApplicationProxy) applicationProxyForIdentifier:bid];
     if (![p.applicationType isEqualToString:@"User"]) return items;
     BOOL kept = [xKeep containsObject:bid];

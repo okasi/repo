@@ -8,7 +8,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Kept apps keep running when you leave them or lock the phone, as if they were still open: music, timers, downloads and connections carry on. This uses more battery. Add an app from its icon menu: long-press → Keep Running.</string>
+			<string>Kept apps keep running when you leave them or lock the phone, as if they were still open: music, timers, downloads and connections carry on. This uses more battery. While Share VPN with Hotspot is on, the VPN app is kept running automatically. Add an app from its icon menu: long-press → Keep Running.</string>
 		</dict>
 		<dict>
 			<key>cell</key>
