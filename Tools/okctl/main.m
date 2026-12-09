@@ -416,6 +416,7 @@ static void OKApplyBattery(NSDictionary *prefs, BOOL teardown) {
     // What the Battery page shows.
     NSDictionary *status = @{
         @"batteryWatts": @(round(MAX(0, intoBattery) * 10) / 10),
+        @"designCapacity": b[@"DesignCapacity"] ?: @0,
         @"level": @(level),
         @"plugged": @(plugged),
         @"wireless": @(wireless),

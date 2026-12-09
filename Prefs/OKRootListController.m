@@ -95,6 +95,12 @@ static NSString *OKBytes(unsigned long long b) {
 
 #pragma mark - Root
 
+// Private PSSpecifier API for list/segment values (present since iOS 5).
+@interface PSSpecifier (OKValues)
+@property (nonatomic, retain) NSArray *values;
+- (void)setValues:(NSArray *)values titles:(NSArray *)titles;
+@end
+
 @implementation OKRootListController {
     OKHeroView *_hero;
     CGFloat _heroWidth;
@@ -395,6 +401,22 @@ static long OKLimitStep(float v) { return MIN(100, MAX(50, lroundf(v / 5) * 5));
         NSUInteger i = [specs indexOfObjectPassingTest:^BOOL(PSSpecifier *s, NSUInteger idx, BOOL *stop) { return [[s propertyForKey:@"key"] isEqual:@"chargeLimit"]; }];
         if (i != NSNotFound)
             [specs insertObject:[self valueRow:@"Stop At" value:[NSString stringWithFormat:@"%ld%%", (long)(OKInt(prefs, @"chargeLimit") ?: 80)]] atIndex:i];
+        // Wireless Charging Speed in watts. Each step of the charge-rate index
+        // caps the battery's charge current at another 10% of its design
+        // capacity (index 7: 0.1 C, 6: 0.2 C, 5: 0.3 C; measured on an iPhone 8),
+        // so show that current at a nominal 3.85 V for this phone's battery.
+        double cap = [[NSDictionary dictionaryWithContentsOfFile:OK_BATTERY_PATH][@"designCapacity"] doubleValue];
+        for (PSSpecifier *sp in specs) {
+            if (![[sp propertyForKey:@"key"] isEqual:@"wirelessRate"] || cap < 500) continue;
+            NSMutableArray *titles = [NSMutableArray array];
+            for (NSNumber *v in sp.values) {
+                int idx = v.intValue;
+                if (idx <= 0) { [titles addObject:@"Full"]; continue; }
+                double w = (8 - idx) * 0.1 * cap / 1000.0 * 3.85;
+                [titles addObject:[NSString stringWithFormat:@"%.1f W", w]];
+            }
+            [sp setValues:sp.values titles:titles];
+        }
     }
     if ([self.section.plist isEqual:@"Performance"]) {
         // The per-service switches only matter while trimming is on.
