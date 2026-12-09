@@ -65,7 +65,7 @@
     {
      "class": "DepictionTableTextView",
      "title": "Version",
-     "text": "1.6.8"
+     "text": "1.6.9"
     },
     {
      "class": "DepictionTableTextView",
@@ -88,6 +88,15 @@
    "tabname": "Changelog",
    "class": "DepictionStackView",
    "views": [
+    {
+     "class": "DepictionSubheaderView",
+     "title": "1.6.9",
+     "useBoldText": true
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "- Wireless Charging Speed options are now labelled in watts (e.g. Full, 3.5 W, 2.8 W, 2.1 W, 1.4 W on an iPhone 8). Each label is the most power going into the battery, worked out from this phone's battery."
+    },
     {
      "class": "DepictionSubheaderView",
      "title": "1.6.8",
