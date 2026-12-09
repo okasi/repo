@@ -105,10 +105,17 @@ static void OKApplyHotspot(NSDictionary *prefs, BOOL teardown) {
     for (NSString *old in @[ @"com.mali.keepawake", @"com.mali.pftun" ]) OKEnsureDaemon(old, nil);
     BOOL awake = !teardown && OKBool(prefs, @"hotspotKeepAwake");
     BOOL vpn = !teardown && OKBool(prefs, @"hotspotVPN");
+    // "Keep Sharing On" (default on): hsguard restarts sharing that stops without the user turning it
+    // off and keeps the hotspot discoverable; hshold then leaves discovery to it.
+    id g = prefs[@"hotspotGuard"];
+    BOOL guard = !teardown && (g ? [g boolValue] : YES);
     NSString *children = OKBool(prefs, @"hotspotProxy") ? @"socksd,hshold" : @"hshold";
+    NSMutableDictionary *env = [@{ @"KEEPAWAKE_CHILDREN": children } mutableCopy];
+    if (guard) env[@"HSHOLD_REARM"] = @"0";
     OKEnsureDaemon(@"com.okasi.okasikit.keepawake", awake ? OKDaemonPlist(@"com.okasi.okasikit.keepawake",
-        @[ @"/var/jb/usr/bin/python3", @"/var/jb/usr/local/bin/keepawake.py" ], @"/var/jb/var/log/keepawake.log",
-        @{ @"KEEPAWAKE_CHILDREN": children }) : nil);
+        @[ @"/var/jb/usr/bin/python3", @"/var/jb/usr/local/bin/keepawake.py" ], @"/var/jb/var/log/keepawake.log", env) : nil);
+    OKEnsureDaemon(@"com.okasi.okasikit.hsguard", guard ? OKDaemonPlist(@"com.okasi.okasikit.hsguard",
+        @[ @"/var/jb/usr/local/bin/hsguard", @"run" ], @"/var/jb/var/log/hsguard.log", nil) : nil);
     BOOL hadVPN = [[NSFileManager defaultManager] fileExistsAtPath:[LD_DIR stringByAppendingString:@"/com.okasi.okasikit.pftun.plist"]];
     OKEnsureDaemon(@"com.okasi.okasikit.pftun", vpn ? OKDaemonPlist(@"com.okasi.okasikit.pftun",
         @[ @"/var/jb/usr/local/bin/pftun", @"run" ], @"/var/jb/var/log/pftun.log", nil) : nil);

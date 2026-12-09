@@ -65,7 +65,7 @@
     {
      "class": "DepictionTableTextView",
      "title": "Version",
-     "text": "1.6.3"
+     "text": "1.6.4"
     },
     {
      "class": "DepictionTableTextView",
@@ -88,6 +88,15 @@
    "tabname": "Changelog",
    "class": "DepictionStackView",
    "views": [
+    {
+     "class": "DepictionSubheaderView",
+     "title": "1.6.4",
+     "useBoldText": true
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "- Keep Sharing On (new, on by default): if Personal Hotspot sharing stops without you turning it off (a network change, a system service restarting, a carrier check), it's turned straight back on, retrying with growing pauses.\n- The hotspot stays visible: discovery is re-armed every 20 s and immediately when it goes off or the last device leaves, so dropped devices can always rejoin.\n- Turning the hotspot off in Settings or Control Center is respected.\n- Share VPN with Hotspot now blocks clients' IPv6 so it can't bypass the VPN through cellular."
+    },
     {
      "class": "DepictionSubheaderView",
      "title": "1.6.3",

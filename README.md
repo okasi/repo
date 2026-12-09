@@ -54,10 +54,16 @@ Everything is in one pane, **Settings → OkasiKit**: a header showing what's on
 Same behaviour as ios-hotspot-vpn-keepalive (see its README for how it works and its limitations). The switches start and stop the daemons immediately:
 
 - **Keep Hotspot Awake** runs `keepawake` + `hshold` (locked clients must be Wi‑Fi‑sync paired with a computer).
-- **Share VPN with Hotspot** runs `pftun`, which routes hotspot clients through the phone's VPN app (any NEPacketTunnel VPN). Turning it off removes the pf rules at once.
+- **Keep Sharing On** (on by default) runs `hsguard`, a small native daemon that watches misd's hotspot state (dynamic store key `com.apple.MobileInternetSharing`) and wifid's discovery state:
+  - if sharing stops without the user turning it off (misd/wifid restart, cellular data context change, carrier check), it asks misd to start it again (`_NETRBClientSetGlobalServiceState`), pausing 5 s doubling to 60 s between attempts;
+  - while sharing runs it re-arms discovery every 20 s, and at once when discovery goes off or the last client leaves, so wifid's 90 s idle timer never hides the hotspot;
+  - it holds sleep assertions while sharing runs.
+  
+  Turning the hotspot off in Settings (Allow Others to Join) or Control Center is recorded by hooks in Settings and SpringBoard (`Tweaks/OKSystem/Hotspot.x`) and respected; if something else keeps switching it off right after each restart (3 times in 10 minutes) the guard leaves it off. `hsguard status` prints the current state.
+- **Share VPN with Hotspot** runs `pftun`, which routes hotspot clients through the phone's VPN app (any NEPacketTunnel VPN). While the rules are in place clients' IPv6 (other than link-local and multicast) is refused on the hotspot bridge, so it can't leave through cellular around the VPN. Turning it off removes the pf rules at once.
 - **SOCKS/HTTP Proxy** additionally runs `socksd` on port 1080 (only useful without VPN sharing).
 
-Logs: `/var/jb/var/log/keepawake.log`, `hshold.log`, `pftun.log`.
+Logs: `/var/jb/var/log/hsguard.log`, `keepawake.log`, `hshold.log`, `pftun.log`.
 
 ### Software Update
 
