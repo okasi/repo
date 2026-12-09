@@ -109,7 +109,10 @@ static inline NSDictionary *OKReadPrefs(void) {
 static inline BOOL OKWriteSetting(NSString *key, id value) {
     NSMutableDictionary *m = [([NSDictionary dictionaryWithContentsOfFile:OK_SETTINGS_PATH] ?: OKReadLegacyPrefs()) mutableCopy];
     if (value) m[key] = value; else [m removeObjectForKey:key];
-    [[NSFileManager defaultManager] createDirectoryAtPath:OK_CONTAINERS_DIR withIntermediateDirectories:YES attributes:nil error:nil];
+    // Settings (mobile) and okctl (root) both write here: the folder must be
+    // mobile's, or Settings can't save into it.
+    [[NSFileManager defaultManager] createDirectoryAtPath:OK_CONTAINERS_DIR withIntermediateDirectories:YES
+                                               attributes:@{ NSFilePosixPermissions: @0755, NSFileOwnerAccountName: @"mobile", NSFileGroupOwnerAccountName: @"mobile" } error:nil];
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:m format:NSPropertyListXMLFormat_v1_0 options:0 error:nil];
     if (!data || ![data writeToFile:OK_SETTINGS_PATH atomically:YES]) return NO;
     if (getuid() == 0) chown(OK_SETTINGS_PATH.fileSystemRepresentation, 501, 501);

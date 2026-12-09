@@ -1,0 +1,63 @@
+#!/var/jb/bin/sh
+# Installs Solid Glass 27 (shown in OkasiKit → Themes as "Default (iOS 27)")
+# from iVintageLover's repo. Started by okctl's daemon; it waits for the
+# package manager that is installing OkasiKit to finish first.
+#
+# Only the Light variant is kept: its Dark, Clear Dark and Clear Light themes
+# are excluded through a dpkg path-exclude rule.
+#
+# It runs once per phone (the marker below), so removing Solid Glass later
+# keeps it removed. Delete the marker to run it again.
+J=/var/jb
+export PATH=$J/usr/bin:$J/bin:$J/usr/sbin:$J/sbin:/usr/bin:/bin:/usr/sbin:/sbin
+PKG=com.ivintagelover.solidglassrl
+URI=https://ivintagelover.github.io/repo/
+DIR=$J/var/mobile/Library/OkasiKit
+MARK=$DIR/.themes-installed
+LOG=$DIR/themes-install.log
+
+[ -e "$MARK" ] && exit 0
+if dpkg-query -W -f='${Status}' "$PKG" 2>/dev/null | grep -q "ok installed"; then
+    touch "$MARK"; exit 0
+fi
+exec >>"$LOG" 2>&1
+echo "== $(date) installing $PKG"
+
+# Keep only the Light theme.
+mkdir -p $J/etc/dpkg/dpkg.cfg.d
+cat > $J/etc/dpkg/dpkg.cfg.d/okasikit-themes <<'EOF'
+# OkasiKit: only Solid Glass Light (Default (iOS 27)) is kept
+path-exclude=/var/jb/Library/Themes/Dark.theme*
+path-exclude=/var/jb/Library/Themes/Clear Dark.theme*
+path-exclude=/var/jb/Library/Themes/Clear Light.theme*
+EOF
+
+# Add the repo where Sileo keeps its sources, so it shows up there too.
+SRC=$J/etc/apt/sources.list.d/sileo.sources
+if ! grep -qs "$URI" $J/etc/apt/sources.list.d/*.sources $J/etc/apt/sources.list.d/*.list; then
+    printf '\nTypes: deb\nURIs: %s\nSuites: ./\nComponents: \n' "$URI" >> "$SRC"
+fi
+
+# Wait for the package manager to finish (it is installing OkasiKit).
+busy() { ps -A -o comm= | grep -qE '(^|/)(dpkg|apt|apt-get|aptitude)$'; }
+i=0
+while busy && [ $i -lt 180 ]; do sleep 5; i=$((i + 1)); done
+sleep 5
+
+# Refresh just that repo's index, then install.
+T=$(mktemp -d $J/tmp/okthemes.XXXXXX) || exit 1
+printf 'Types: deb\nURIs: %s\nSuites: ./\nComponents: \n' "$URI" > "$T/ivintage.sources"
+apt-get update -o Dir::Etc::SourceList=/dev/null -o Dir::Etc::SourceParts="$T" \
+    -o APT::Get::List-Cleanup=0 -o Acquire::AllowInsecureRepositories=true -o DPkg::Lock::Timeout=600
+rm -rf "$T"
+if apt-get install -y --allow-unauthenticated -o DPkg::Lock::Timeout=600 "$PKG" &&
+   dpkg-query -W -f='${Status}' "$PKG" 2>/dev/null | grep -q "ok installed"; then
+    touch "$MARK"
+    rm -rf "$J/Library/Themes/Dark.theme" "$J/Library/Themes/Clear Dark.theme" "$J/Library/Themes/Clear Light.theme"
+    chown -R 501:501 "$DIR" 2>/dev/null
+    # SpringBoard rescans the themes on this.
+    python3 -c "import ctypes; ctypes.CDLL(None).notify_post(b'com.okasi.okasikit/themes-changed')" 2>/dev/null
+    echo "installed"
+else
+    echo "install failed; will retry next time okctl starts"
+fi

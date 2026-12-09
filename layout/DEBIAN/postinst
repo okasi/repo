@@ -11,6 +11,16 @@ chmod 644 "$P" 2>/dev/null
 "$LC" unload "$P" 2>/dev/null
 "$LC" load "$P" 2>/dev/null
 
+# OkasiKit's settings folder: Settings (mobile) saves into it, so it must be
+# mobile's.
+K=$J/var/mobile/Library/OkasiKit
+# A root-owned one means Settings' changes never reached it: okctl takes them
+# over from cfprefsd when it starts (it looks for this marker).
+[ -d "$K" ] && [ -O "$K" ] && touch "$K/.repair-settings"   # -O: owned by us (root)
+mkdir -p "$K"
+chown 501:501 $J/var/mobile $J/var/mobile/Library "$K" 2>/dev/null
+chmod 755 $J/usr/libexec/okasikit-themes 2>/dev/null
+
 # okctl applies hotspot / services / containers settings as root
 D=$J/Library/LaunchDaemons/com.okasi.okasikit.okctl.plist
 chown root:wheel "$D"; chmod 644 "$D"

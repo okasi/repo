@@ -459,6 +459,27 @@ int main(int argc, char *argv[]) {
             CFPreferencesSynchronize((__bridge CFStringRef)OK_DOMAIN, CFSTR("mobile"), kCFPreferencesAnyHost);
             OKWriteSetting(@"animSpeed", @(OK_MAX_SPEED));
         }
+        // The settings folder must be mobile's so Settings can save into it.
+        // Older versions let this daemon create it first, as root, on a fresh
+        // install; Settings' changes then only reached cfprefsd. Fix the
+        // owner and take those changes over.
+        {
+            struct stat st;
+            NSString *marker = [OK_CONTAINERS_DIR stringByAppendingPathComponent:@".repair-settings"];   // left by postinst
+            BOOL rootOwned = (stat(OK_CONTAINERS_DIR.fileSystemRepresentation, &st) == 0 && st.st_uid != 501)
+                          || [[NSFileManager defaultManager] fileExistsAtPath:marker];
+            for (NSString *d in @[ @"/var/jb/var/mobile", @"/var/jb/var/mobile/Library", OK_CONTAINERS_DIR ]) {
+                if (stat(d.fileSystemRepresentation, &st) == 0 && st.st_uid != 501) chown(d.fileSystemRepresentation, 501, 501);
+            }
+            for (NSString *f in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:OK_CONTAINERS_DIR error:nil])
+                chown([OK_CONTAINERS_DIR stringByAppendingPathComponent:f].fileSystemRepresentation, 501, 501);
+            if (rootOwned) {
+                [[NSFileManager defaultManager] removeItemAtPath:marker error:nil];
+                NSDictionary *legacy = OKReadLegacyPrefs();
+                for (NSString *k in legacy) OKWriteSetting(k, legacy[k]);
+                OKLog(@"settings folder was root's: fixed, took over %lu settings", (unsigned long)legacy.count);
+            }
+        }
         // Settings from before the mirror existed.
         if (![[NSFileManager defaultManager] fileExistsAtPath:OK_SETTINGS_PATH]) {
             NSDictionary *legacy = OKReadLegacyPrefs();
@@ -474,6 +495,14 @@ int main(int argc, char *argv[]) {
         notify_register_dispatch(OK_NOTIFY_CLEAN, &token, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^(int t) { @autoreleasepool { OKClean(); } });
         OKWatchBattery(q);
         dispatch_sync(q, ^{ @autoreleasepool { OKApply(NO); OKProcessContainers(NO); } });
+        // Solid Glass 27 (the "Default (iOS 27)" icon theme): installed once per
+        // phone, after the package manager that installed OkasiKit finishes.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            pid_t pid;
+            char *args[] = { "/var/jb/bin/sh", "/var/jb/usr/libexec/okasikit-themes", NULL };
+            if (posix_spawn(&pid, "/var/jb/bin/sh", NULL, NULL, args, environ) == 0) waitpid(pid, NULL, 0);
+            notify_post(OK_NOTIFY_APPLY);
+        });
         dispatch_main();
     }
 }
