@@ -65,7 +65,7 @@
     {
      "class": "DepictionTableTextView",
      "title": "Version",
-     "text": "1.6.4"
+     "text": "1.6.5"
     },
     {
      "class": "DepictionTableTextView",
@@ -88,6 +88,15 @@
    "tabname": "Changelog",
    "class": "DepictionStackView",
    "views": [
+    {
+     "class": "DepictionSubheaderView",
+     "title": "1.6.5",
+     "useBoldText": true
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "- While Share VPN with Hotspot is on, the VPN app is kept running automatically (Keep Running), so it isn't suspended in the background.\n- Keep Apps Running is on by default, as its switch shows."
+    },
     {
      "class": "DepictionSubheaderView",
      "title": "1.6.4",
