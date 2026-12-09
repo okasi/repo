@@ -65,7 +65,7 @@
     {
      "class": "DepictionTableTextView",
      "title": "Version",
-     "text": "1.6.2"
+     "text": "1.6.3"
     },
     {
      "class": "DepictionTableTextView",
@@ -88,6 +88,15 @@
    "tabname": "Changelog",
    "class": "DepictionStackView",
    "views": [
+    {
+     "class": "DepictionSubheaderView",
+     "title": "1.6.3",
+     "useBoldText": true
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "- Button pop-outs are more reliable: each button's press and release now come from several SpringBoard sources at once, so a bulge isn't missed in apps, on the Lock Screen or with media playing.\n- A bulge can no longer get stuck out: the side button's bulge follows the button's real state, volume has a timeout, and all bulges go back when the screen turns off.\n- Bulges are drawn above everything else on screen (banners, Control Center, the volume HUD)."
+    },
     {
      "class": "DepictionSubheaderView",
      "title": "1.6.2",
