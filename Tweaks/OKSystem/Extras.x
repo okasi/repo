@@ -7,6 +7,7 @@
 //   bannerTint      - notifications tinted with their app's icon colour
 //   ccWifiOff / ccBluetoothOff - Control Center buttons turn the radio fully off
 //   skipLockScreen  - waking goes straight to the Home Screen (when unlocked)
+//   magsafeAnimation - MagSafe charging ring on any charger
 
 #import <UIKit/UIKit.h>
 #import <os/log.h>
@@ -265,6 +266,62 @@ static void XTVPlay(void (^then)(void)) {
 - (void)playChargingChimeIfAppropriate {
     if (XB(@"chargeSound")) %orig;
 }
+%end
+%end
+
+// MagSafe charging animation: the iPhone 12-style ring (bolt, battery ring
+// and splash) instead of the classic big battery when power connects. iOS
+// draws the ring when it believes a MagSafe charger is attached and the
+// Lock Screen's wireless charging animation is set to the ring (type 1), so
+// both are reported that way for the chargers the setting covers.
+@interface CSBatteryChargingRingView : UIView
+- (void)ok_sizeBolt;
+@end
+@interface CSPowerChangeObserver : NSObject
+- (BOOL)isConnectedToPower;
+- (BOOL)isConnectedToQiPower;
+- (void)setIsConnectedToWirelessInternalCharger:(BOOL)connected;
+@end
+static double XRingScale(void) { return MIN(1.0, MIN(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height) / 375.0); }
+static long XMagSafeMode(void) { return OKInt(xPrefs, @"magsafeAnimation"); }   // 0 off, 1 Qi only, 2 every charger
+
+%group MagSafe
+%hook CSPowerChangeObserver
+- (void)update {
+    %orig;
+    long m = XMagSafeMode();
+    if ([self isConnectedToPower] && (m == 2 || (m == 1 && [self isConnectedToQiPower])))
+        [self setIsConnectedToWirelessInternalCharger:YES];
+}
+%end
+%hook CSLockScreenChargingSettings
+- (long long)wirelessChargingAnimationType {
+    return XMagSafeMode() ? 1 : %orig;
+}
+%end
+// Apple only sizes the ring for MagSafe iPhones' screens; elsewhere it comes
+// out as 0 and nothing is drawn. Fall back to iPhone 12 mini-like proportions.
+%hook CSMagSafeRingConfiguration
+- (double)ringDiameter { double v = %orig; return v > 0 ? v : XRingScale() * 300; }
+- (double)lineWidth { double v = %orig; return v > 0 ? v : XRingScale() * 24; }
+- (double)splashRingDiameter { double v = %orig; return v > 0 ? v : XRingScale() * 700; }
+%end
+%hook CSMagSafeAccessoryConfiguration
+- (double)staticViewRingDiameter { double v = %orig; return v > 0 ? v : XRingScale() * 700; }
+%end
+// The bolt in the middle of the ring is sized the same way.
+%hook CSBatteryChargingRingView
+%new
+- (void)ok_sizeBolt {
+    CALayer *bolt = nil;
+    @try { bolt = [self valueForKey:@"_chargingBoltGlyph"]; } @catch (id e) {}
+    if (![bolt isKindOfClass:CALayer.class] || bolt.bounds.size.width > 0) return;
+    CGPoint center = bolt.position;
+    bolt.bounds = CGRectMake(0, 0, XRingScale() * 84, XRingScale() * 124);
+    bolt.position = center;
+}
+- (void)_createBoltViewsIfNeeded { %orig; [self ok_sizeBolt]; }
+- (void)layoutSubviews { %orig; [self ok_sizeBolt]; }
 %end
 %end
 
@@ -935,6 +992,13 @@ void OKThemesInit(NSMutableDictionary *features);
         { %init(CCBluetooth); XFeature(@"ccBluetooth"); }
     OKThemesInit(xFeatures);
     if (XHas(@"SBUIController", @selector(playChargingChimeIfAppropriate), NO, "v")) { %init(ChargeSound); XFeature(@"chargeSound"); }
+    if (XHas(@"CSPowerChangeObserver", @selector(update), NO, "v")
+        && XHas(@"CSPowerChangeObserver", @selector(isConnectedToPower), NO, "B")
+        && XHas(@"CSPowerChangeObserver", @selector(isConnectedToQiPower), NO, "B")
+        && XHas(@"CSPowerChangeObserver", @selector(setIsConnectedToWirelessInternalCharger:), NO, "vB")
+        && XHas(@"CSLockScreenChargingSettings", @selector(wirelessChargingAnimationType), NO, "q")
+        && XHas(@"CSBatteryChargingRingView", @selector(initWithFrame:configuration:), NO, NULL))
+        { %init(MagSafe); XFeature(@"magsafe"); }
     if (XHas(@"SBLockScreenManager", @selector(backlightController:didTransitionToBacklightState:source:), NO, "v@qq")
         && XHas(@"SBLockScreenManager", @selector(unlockUIFromSource:withOptions:), NO, "Bi@")
         && XHas(@"SBLockScreenManager", @selector(isUILocked), NO, "B")

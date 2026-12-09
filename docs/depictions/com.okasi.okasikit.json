@@ -56,7 +56,7 @@
     },
     {
      "class": "DepictionMarkdownView",
-     "markdown": "**OkasiKit** bundles several jailbreak tools in one package, with one Settings pane for all of it: **Settings → OkasiKit**.\n\n**Security:** AntiDarkSword exploit mitigation for WebKit and iMessage (vendored, GPL-3.0).\n\n**Personal Hotspot:** keeps the hotspot and the phone awake, stops locked iPhone/iPad clients from dropping off, and routes hotspot clients through the phone's VPN app (from ios-hotspot-vpn-keepalive).\n\n**Software Update:** hides the update badge on Settings and stops the OTA update daemons.\n\n**Performance:** optionally stops background diagnostics and indexing services. A reboot restores them.\n\n**Newer-iOS apps:** MuffinStore (downloads any App Store version) with an iOS version spoof on its purchases, plus an installd bypass that lets apps that require a newer iOS install. Whether such an app runs depends on which newer APIs it uses.\n\n**Containers:** long-press an App Store app's icon → Containers to keep several separate copies of its data and switch between them.\n\n**Keep Running:** long-press an app → Keep Running, and it never suspends, even with the phone locked.\n\n**Animations:** faster SpringBoard and in-app animations (up to 2.5×), no unlock icon fly-in, calm editing jiggle, an old-TV lock animation and iOS 26-style button pop-outs.\n\n**Themes:** Anemone and SnowBoard icon themes (like Solid Glass) on the Home Screen, dock, folders, App Library and app switcher, switched live with no respring. Theme packages that need Anemone install as usual.\n\n**Notifications:** banners and Lock Screen notifications tinted with their app's colour.\n\n**Lock Screen:** skip it, so the side or Home button goes straight to the Home Screen (a passcode, if set, is still required).\n\n**Control Center:** the Wi-Fi and Bluetooth buttons turn the radios fully off instead of until tomorrow (iOS 15–17).\n\n**Battery:** pause charging at a level you choose, and turn off the charging chime.\n\n**Clean Up:** clear app caches, crash logs, downloaded packages and old temporary files in one tap.\n\nThe new sections are OkasiKit's own implementations of the ideas behind Immortalizer, Speedster, TVLock, PopOutButtons, Velvet, RealCC, ChargeLimiter and iCleaner. Solid Glass and SFSymbols are linked from the Recommended page.\n\nRequires a rootless jailbreak (Dopamine, palera1n rootless). Tested on iPhone 8, iOS 16.7.15, Dopamine 2; checked against iPadOS 18.7.12 for palera1n. A feature whose iOS internals changed turns itself off instead of crashing.",
+     "markdown": "**OkasiKit** bundles several jailbreak tools in one package, with one Settings pane for all of it: **Settings → OkasiKit**.\n\n**Security:** AntiDarkSword exploit mitigation for WebKit and iMessage (vendored, GPL-3.0).\n\n**Personal Hotspot:** keeps the hotspot and the phone awake, stops locked iPhone/iPad clients from dropping off, and routes hotspot clients through the phone's VPN app (from ios-hotspot-vpn-keepalive).\n\n**Software Update:** hides the update badge on Settings and stops the OTA update daemons.\n\n**Performance:** optionally stops background diagnostics and indexing services. A reboot restores them.\n\n**Newer-iOS apps:** MuffinStore (downloads any App Store version) with an iOS version spoof on its purchases, plus an installd bypass that lets apps that require a newer iOS install. Whether such an app runs depends on which newer APIs it uses.\n\n**Containers:** long-press an App Store app's icon → Containers to keep several separate copies of its data and switch between them.\n\n**Keep Running:** long-press an app → Keep Running, and it never suspends, even with the phone locked.\n\n**Animations:** faster SpringBoard and in-app animations (up to 2.5×), no unlock icon fly-in, calm editing jiggle, an old-TV lock animation and iOS 26-style button pop-outs.\n\n**Themes:** Anemone and SnowBoard icon themes (like Solid Glass) on the Home Screen, dock, folders, App Library and app switcher, switched live with no respring. Theme packages that need Anemone install as usual.\n\n**Notifications:** banners and Lock Screen notifications tinted with their app's colour.\n\n**Lock Screen:** skip it, so the side or Home button goes straight to the Home Screen (a passcode, if set, is still required).\n\n**Control Center:** the Wi-Fi and Bluetooth buttons turn the radios fully off instead of until tomorrow (iOS 15–17).\n\n**Battery:** pause charging at a level you choose, or never let iOS pause it (wired or wireless/Qi); the MagSafe charging ring on any iPhone; turn off the charging chime.\n\n**Clean Up:** clear app caches, crash logs, downloaded packages and old temporary files in one tap.\n\nThe new sections are OkasiKit's own implementations of the ideas behind Immortalizer, Speedster, TVLock, PopOutButtons, Velvet, RealCC, ChargeLimiter and iCleaner. Solid Glass and SFSymbols are linked from the Recommended page.\n\nRequires a rootless jailbreak (Dopamine, palera1n rootless). Tested on iPhone 8, iOS 16.7.15, Dopamine 2; checked against iPadOS 18.7.12 for palera1n. A feature whose iOS internals changed turns itself off instead of crashing.",
      "useSpacing": true
     },
     {
@@ -65,7 +65,7 @@
     {
      "class": "DepictionTableTextView",
      "title": "Version",
-     "text": "1.6.6"
+     "text": "1.6.7"
     },
     {
      "class": "DepictionTableTextView",
@@ -88,6 +88,15 @@
    "tabname": "Changelog",
    "class": "DepictionStackView",
    "views": [
+    {
+     "class": "DepictionSubheaderView",
+     "title": "1.6.7",
+     "useBoldText": true
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "- Battery: **Charging Animation** shows the MagSafe charging ring from iPhone 12 and later (splash, bolt, battery level ring) when power connects, on any iPhone: Off, Wireless (Qi pads only) or All Chargers.\n- Battery: **Never Pause Charging** (on by default) turns off iOS's Optimized Battery Charging and Clean Energy Charging so charging never waits at 80%, wired or wireless, and restarts charging if it stops while on power. Switching it off turns those options back on.\n- The Battery page shows whether power comes from a cable or a wireless pad, and its wattage."
+    },
     {
      "class": "DepictionSubheaderView",
      "title": "1.6.6",
