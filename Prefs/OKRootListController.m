@@ -590,6 +590,7 @@ static UIImage *OKRowIcon(UIImage *src, UIColor *fill, NSString *symbol) {
     return @[ [PSSpecifier groupSpecifierWithName:@"Now"],
               [self valueRow:@"Level" value:[NSString stringWithFormat:@"%@%%", b[@"level"]]],
               [self valueRow:@"Status" value:state],
+              [self valueRow:@"Charging Power" value:[b[@"charging"] boolValue] ? [NSString stringWithFormat:@"%.1f W into battery", [b[@"batteryWatts"] doubleValue]] : @"—"],
               [self valueRow:@"Temperature" value:[NSString stringWithFormat:@"%.1f °C", [b[@"temperature"] doubleValue]]],
               [self valueRow:@"Charge Cycles" value:[b[@"cycles"] description]] ];
 }

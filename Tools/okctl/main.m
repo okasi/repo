@@ -227,6 +227,7 @@ extern const mach_port_t kIOMasterPortDefault;
 CFMutableDictionaryRef IOServiceMatching(const char *name);
 io_service_t IOServiceGetMatchingService(mach_port_t master, CFDictionaryRef matching);
 kern_return_t IORegistryEntrySetCFProperties(io_object_t entry, CFTypeRef properties);
+kern_return_t IORegistryEntrySetCFProperty(io_object_t entry, CFStringRef name, CFTypeRef value);
 kern_return_t IORegistryEntryCreateCFProperties(io_object_t entry, CFMutableDictionaryRef *properties, CFAllocatorRef allocator, uint32_t options);
 IONotificationPortRef IONotificationPortCreate(mach_port_t master);
 void IONotificationPortSetDispatchQueue(IONotificationPortRef notify, dispatch_queue_t queue);
@@ -344,6 +345,7 @@ static BOOL gDaemon;
 static int gWasPlugged = -1;
 static CFAbsoluteTime gKickAt;
 static int gKicks;
+static int gRateOurs = -1;   // the charge-rate index we last set (0 none, -1 not known yet)
 
 static void OKApplyBattery(NSDictionary *prefs, BOOL teardown) {
     NSDictionary *b = OKBatteryProps();
@@ -384,8 +386,36 @@ static void OKApplyBattery(NSDictionary *prefs, BOOL teardown) {
             OKLog(@"on %@ power at %d%% but not charging (reason 0x%x): asked to resume", wireless ? @"wireless" : @"wired", level,
                   [b[@"ChargerData"] isKindOfClass:NSDictionary.class] ? [b[@"ChargerData"][@"NotChargingReason"] unsignedIntValue] : 0);
     }
+    // Wireless Charging Speed: a floor under the charge-rate limit index
+    // thermalmonitord sets as the phone warms up (0 full speed .. 7 slowest).
+    // We only ever make it slower: if thermalmonitord asks for a lower speed
+    // it wins; if it asks for a faster one while on a wireless pad, our floor
+    // goes back on. Less current means less heat, so the battery's own heat
+    // cut-off (which pauses charging) is reached later or not at all.
+    int rateFloor = (!teardown && wireless) ? (int)MIN(7, MAX(0, OKInt(prefs, @"wirelessRate"))) : 0;
+    int rateNow = [b[@"AppleChargeRateLimitIndex"] intValue];
+    // After a restart (update) or in `okctl teardown`, a value equal to the
+    // setting is taken to be ours.
+    if (gRateOurs < 0) {
+        int setting = (int)OKInt(prefs, @"wirelessRate");
+        gRateOurs = (setting > 0 && rateNow == setting) ? setting : 0;
+    }
+    if (rateFloor > 0 && rateNow < rateFloor) {
+        kern_return_t kr = IORegistryEntrySetCFProperty(OKBattery(), CFSTR("AppleChargeRateLimitIndex"), (__bridge CFTypeRef)@(rateFloor));
+        if (gRateOurs != rateFloor) OKLog(@"wireless charge speed capped (index %d, was %d, kr=%d)", rateFloor, rateNow, kr);
+        gRateOurs = rateFloor;
+    } else if (rateFloor == 0 && gRateOurs > 0) {
+        // Ours is no longer wanted. Only undo it if nothing changed it since;
+        // thermalmonitord sets its own value again when its level changes.
+        if (rateNow == gRateOurs) IORegistryEntrySetCFProperty(OKBattery(), CFSTR("AppleChargeRateLimitIndex"), (__bridge CFTypeRef)@0);
+        OKLog(@"wireless charge speed cap released");
+        gRateOurs = 0;
+    }
+    // Power actually going into the battery (V x A), for the Battery page.
+    double intoBattery = [b[@"Voltage"] doubleValue] * [b[@"InstantAmperage"] doubleValue] / 1e6;
     // What the Battery page shows.
     NSDictionary *status = @{
+        @"batteryWatts": @(round(MAX(0, intoBattery) * 10) / 10),
         @"level": @(level),
         @"plugged": @(plugged),
         @"wireless": @(wireless),
