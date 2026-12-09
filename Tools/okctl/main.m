@@ -115,7 +115,7 @@ static void OKApplyHotspot(NSDictionary *prefs, BOOL teardown) {
     OKEnsureDaemon(@"com.okasi.okasikit.keepawake", awake ? OKDaemonPlist(@"com.okasi.okasikit.keepawake",
         @[ @"/var/jb/usr/bin/python3", @"/var/jb/usr/local/bin/keepawake.py" ], @"/var/jb/var/log/keepawake.log", env) : nil);
     OKEnsureDaemon(@"com.okasi.okasikit.hsguard", guard ? OKDaemonPlist(@"com.okasi.okasikit.hsguard",
-        @[ @"/var/jb/usr/local/bin/hsguard", @"run" ], @"/var/jb/var/log/hsguard.log", nil) : nil);
+        @[ @"/var/jb/usr/local/bin/hsguard", @"run" ], @"/var/jb/var/log/hsguard.log", @{ @"HSGUARD_AWAKE": awake ? @"1" : @"0" }) : nil);
     BOOL hadVPN = [[NSFileManager defaultManager] fileExistsAtPath:[LD_DIR stringByAppendingString:@"/com.okasi.okasikit.pftun.plist"]];
     OKEnsureDaemon(@"com.okasi.okasikit.pftun", vpn ? OKDaemonPlist(@"com.okasi.okasikit.pftun",
         @[ @"/var/jb/usr/local/bin/pftun", @"run" ], @"/var/jb/var/log/pftun.log", nil) : nil);

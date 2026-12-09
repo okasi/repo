@@ -46,7 +46,7 @@ static NSSet<NSString *> *XVPNApps(void) {
             for (NSUInteger i = 0; i < keys.count; i++)
                 if ([deref(keys[i]) isEqual:key]) { v = vals[i]; break; }
         v = deref(v);
-        return [v isKindOfClass:NSString.class] && [v length] && ![v hasPrefix:@"com.apple."] ? v : nil;
+        return [v isKindOfClass:NSString.class] && [v length] && ![v hasPrefix:@"com.apple."] && ![v isEqual:@"$null"] ? v : nil;
     };
     for (id o in objs) {
         if (![o isKindOfClass:NSDictionary.class]) continue;

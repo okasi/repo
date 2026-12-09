@@ -22,7 +22,8 @@
  *    at once when it goes off and at once when the last client leaves. Turning the
  *    hotspot off in Control Center (it only stops discovery) is respected:
  *    notify state com.okasi.okasikit/hotspot-cc-off = 1.
- *  - While sharing runs the phone is kept from idle sleep (IOPM assertions).
+ *  - With HSGUARD_AWAKE=1 ("Keep Hotspot Awake") the phone is kept from idle sleep while
+ *    sharing runs (IOPM assertions).
  *
  * It reacts to dynamic store changes at once and also checks every 3 s.
  * HSGUARD_SIM=<file> reads "state ustate hosts disc" from that file and only logs its
@@ -64,7 +65,7 @@ extern int IOPMAssertionRelease(IOPMAssertionID aid);
 
 enum { INTENT_UNKNOWN = 0, INTENT_ON = 1, INTENT_OFF = 2 };
 
-static void *(*netrbCreate)(dispatch_queue_t, void *);
+static void *(*netrbCreate)(dispatch_queue_t, void (^)(void *, uint32_t, void *));
 static bool (*netrbGet)(void *, uint32_t *, uint32_t *);
 static bool (*netrbSet)(void *, uint32_t);
 static void *(*wifiCreate)(CFAllocatorRef, int);
@@ -97,7 +98,8 @@ static void load(void) {
 	wifiGetDisc = dlsym(w, "WiFiManagerClientGetMISDiscoveryState");
 	wifiSetDisc = dlsym(w, "WiFiManagerClientSetMISDiscoveryState");
 	gQ = dispatch_queue_create("hsguard", DISPATCH_QUEUE_SERIAL);
-	if (netrbCreate && netrbGet && netrbSet) gNetrb = netrbCreate(dispatch_queue_create("hsguard.netrb", NULL), NULL);
+	/* An empty event block rather than NULL, in case NETRB calls it without checking. */
+	if (netrbCreate && netrbGet && netrbSet) gNetrb = netrbCreate(dispatch_queue_create("hsguard.netrb", NULL), ^(void *c, uint32_t e, void *i) {});
 	if (wifiCreate && wifiGetMIS && wifiSetMIS && wifiGetDisc && wifiSetDisc) gWifi = wifiCreate(NULL, 0);
 	gStore = SCDynamicStoreCreate(NULL, CFSTR("hsguard"), NULL, NULL);
 }
@@ -167,7 +169,10 @@ static void rearmDiscovery(void) {
 static IOPMAssertionID gAsserts[2];
 static bool gHeld;
 
+static bool gAwake;   /* HSGUARD_AWAKE=1: "Keep Hotspot Awake" is on, so hold sleep assertions while sharing runs */
+
 static void holdAwake(bool on) {
+	on = on && gAwake;
 	if (on == gHeld || gSim) return;
 	if (on) {
 		IOPMAssertionCreateWithName(CFSTR("NoIdleSleepAssertion"), 255, CFSTR("hsguard"), &gAsserts[0]);
@@ -196,7 +201,9 @@ static bool fight(double t) {
 	for (int i = 0; i < gFightCount; i++) if (t - gFights[i] < FIGHTS_SPAN) gFights[n++] = gFights[i];
 	gFightCount = n;
 	if (gFightCount < FIGHTS_MAX) gFights[gFightCount++] = t;
-	return gFightCount >= FIGHTS_MAX;
+	if (gFightCount < FIGHTS_MAX) return false;
+	gFightCount = 0;   /* start counting afresh the next time the user turns it on */
+	return true;
 }
 
 static void check(const char *why) {
@@ -213,7 +220,7 @@ static void check(const char *why) {
 		if (gTries) say("sharing is back after %d restart attempt(s)", gTries);
 		gTries = 0; gPause = 5; gNextStart = 0;
 	}
-	if (h.ustate == ST_OFF && gLast.ustate != ST_OFF) setIntent(INTENT_OFF, "turned off by the user (misd)");
+	if (h.ustate == ST_OFF && gLast.ustate == ST_ON) setIntent(INTENT_OFF, "turned off by the user (misd)");
 
 	int intent = (int)notifyGet(INTENT_KEY);
 	if (!running && wasRunning && intent == INTENT_ON) {
@@ -225,19 +232,26 @@ static void check(const char *why) {
 		} else say("sharing stopped without the user turning it off: restarting it");
 	}
 
-	if (!running && intent == INTENT_ON && h.ok && t >= gNextStart) {
+	/* Also when misd's key is missing (misd not running): the request starts it on demand. */
+	if (!running && intent == INTENT_ON && t >= gNextStart) {
 		gTries++;
-		say("restart attempt %d (state=%d errnum=%d)", gTries, h.state, h.errnum);
+		if (gTries <= 10 || gTries % 60 == 0)   /* e.g. no cellular for hours: about one line an hour */
+			say("restart attempt %d (state=%d errnum=%d)", gTries, h.state, h.errnum);
 		startSharing();
 		gRestartedAt = t;
 		gNextStart = t + gPause;
-		if (gPause < 60) gPause *= 2;
+		gPause = gPause * 2 > 60 ? 60 : gPause * 2;
 	}
 
-	if (running && notifyGet(CC_OFF_KEY) != 1) {
+	/* Control Center's off only hides the hotspot. When it becomes discoverable again without the
+	 * guard (Control Center on, opening Settings › Personal Hotspot), the user wants it visible again. */
+	bool ccOff = notifyGet(CC_OFF_KEY) == 1;
+	if (ccOff && running && wasRunning && h.disc == 1 && gLast.disc == 0) { notifySet(CC_OFF_KEY, 0); ccOff = false; say("discoverable again: re-arming resumes"); }
+	if (running && !ccOff) {
 		bool lastLeft = gLast.hosts > 0 && h.hosts == 0;
-		if (h.disc == 0 || lastLeft || t >= gNextRearm) {
-			if (h.disc == 0 || lastLeft) say("re-arming discovery (%s)", h.disc == 0 ? "it went off" : "the last client left");
+		bool wentOff = h.disc == 0 && gLast.disc != 0;
+		if (wentOff || lastLeft || t >= gNextRearm) {   /* still off: retried every REARM_EVERY */
+			if (wentOff || lastLeft) say("re-arming discovery (%s)", wentOff ? "it went off" : "the last client left");
 			rearmDiscovery();
 			gNextRearm = t + REARM_EVERY;
 		}
@@ -251,6 +265,7 @@ static void storeChanged(SCDynamicStoreRef s, CFArrayRef keys, void *info) { che
 int main(int argc, char **argv) {
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	gSim = getenv("HSGUARD_SIM");
+	gAwake = getenv("HSGUARD_AWAKE") && !strcmp(getenv("HSGUARD_AWAKE"), "1");
 	load();
 	if (argc == 2 && !strcmp(argv[1], "status")) {
 		HS h = readState();
