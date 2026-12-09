@@ -65,7 +65,7 @@ static inline NSDictionary *OKDefaults(void) {
         @"chargeLimit": @80,
         @"chargeSound": @YES,           // the chime when charging starts
         @"chargeNoPause": @YES,         // turn off iOS's Optimised / Clean Energy charging holds
-        @"wirelessRate": @0,            // wireless charge-rate floor: 0 full, 3, 5, 7 slowest
+        @"wirelessCurrent": @0,         // wireless charging current held on average, mA (0 full speed)
         @"magsafeAnimation": @2,        // MagSafe charging ring: 0 off, 1 wireless (Qi) only, 2 every charger
         @"skipLockScreen": @NO,         // wake straight to the Home Screen
         @"cleanAppCaches": @YES,

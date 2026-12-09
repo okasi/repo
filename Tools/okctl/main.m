@@ -345,7 +345,102 @@ static BOOL gDaemon;
 static int gWasPlugged = -1;
 static CFAbsoluteTime gKickAt;
 static int gKicks;
-static int gRateOurs = -1;   // the charge-rate index we last set (0 none, -1 not known yet)
+
+#pragma mark - Wireless Charging Speed
+
+// The only charge-rate control iOS has is AppleChargeRateLimitIndex on the
+// battery service, which thermalmonitord raises as the phone warms up
+// (0 full speed .. 7 slowest). Each step caps the battery's charge current at
+// another 10% of its design capacity (iPhone 8, 1810 mAh: 7 = 181 mA,
+// 6 = 362, 5 = 543), so a chosen current like 460 mA usually lies between two
+// steps. okctl holds the chosen current on average: every 20 s it compares
+// the battery's measured current with the target and moves one step slower
+// or faster, so it settles alternating between the two neighbouring steps.
+// It never goes faster than thermalmonitord last asked for: a value on the
+// battery that differs from the one we wrote is taken as thermalmonitord's,
+// and is the fastest we allow until the phone is unplugged. Less current
+// means less heat, so the battery's own heat cut-off is reached later or not
+// at all; that cut-off itself is left alone.
+#define OK_RATE_PATH @"/var/jb/var/mobile/Library/OkasiKit/rate.plist"
+static int gRateOurs = -1;     // index we last wrote (-1 not loaded yet)
+static BOOL gRateActive;       // we're holding a wireless current
+static int gRateThermal;       // thermalmonitord's last value we saw
+static int gRateStep;          // where our controller is (0..7)
+static CFAbsoluteTime gRateMovedAt, gRateTickAt;
+static double gRateErr;        // mA·s above (+) or below (-) the target so far
+
+static void OKRateSave(void) {
+    NSDictionary *d = @{ @"active": @(gRateActive), @"ours": @(gRateOurs), @"thermal": @(gRateThermal), @"step": @(gRateStep) };
+    if (![d isEqualToDictionary:[NSDictionary dictionaryWithContentsOfFile:OK_RATE_PATH]]) [d writeToFile:OK_RATE_PATH atomically:YES];
+}
+
+static void OKRateWrite(int idx) {
+    IORegistryEntrySetCFProperty(OKBattery(), CFSTR("AppleChargeRateLimitIndex"), (__bridge CFTypeRef)@(idx));
+    gRateOurs = idx;
+}
+
+static void OKApplyWirelessSpeed(NSDictionary *prefs, NSDictionary *b, BOOL teardown, BOOL wireless, BOOL plugged) {
+    int rateNow = [b[@"AppleChargeRateLimitIndex"] intValue];
+    if (gRateOurs < 0) {   // first run of this process (daemon restart, or `okctl teardown`)
+        NSDictionary *saved = [NSDictionary dictionaryWithContentsOfFile:OK_RATE_PATH];
+        gRateActive = [saved[@"active"] boolValue];
+        gRateOurs = [saved[@"ours"] intValue];
+        gRateThermal = [saved[@"thermal"] intValue];
+        gRateStep = [saved[@"step"] intValue];
+    }
+    // While we hold the index, a different value means thermalmonitord wrote it.
+    if (!gRateActive || rateNow != gRateOurs) gRateThermal = rateNow;
+    int target = (!teardown && wireless) ? (int)MAX(0, OKInt(prefs, @"wirelessCurrent")) : 0;
+    if (target <= 0) {
+        // Not wanted (cable, unplugged, Full, or removal): give back what
+        // thermalmonitord last asked for, if the value is still ours.
+        if (gRateActive) {
+            if (rateNow == gRateOurs && rateNow != gRateThermal) OKRateWrite(gRateThermal);
+            OKLog(@"wireless charge speed released (index back to %d)", gRateThermal);
+        }
+        gRateActive = NO;
+        gRateOurs = 0;
+        gRateStep = 0;
+        if (!plugged) gRateThermal = 0;
+        OKRateSave();
+        return;
+    }
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    int measured = [b[@"InstantAmperage"] intValue];   // mA into the battery
+    // The steps either side of the target: the slower one caps below it, the
+    // faster one above. Stay between them, so a pause in charging (full, limit,
+    // pad) can't walk the cap all the way to full speed.
+    double perStep = [b[@"DesignCapacity"] doubleValue] / 10.0;
+    if (perStep < 50) perStep = 181;
+    int slow = (int)MIN(7, MAX(0, 8 - floor(target / perStep)));      // cap <= target
+    int fast = (int)MIN(7, MAX(0, 8 - ceil(target / perStep)));       // cap >= target
+    // Sigma-delta: add up (measured - target) over time and sit on the slower
+    // step while ahead, on the faster one while behind, so the average comes
+    // out at the target. At least 20 s on a step (the battery takes ~15 s to
+    // follow), and the sum is bounded so a pause can't build up a debt.
+    int step = gRateStep;
+    if (!gRateActive) {   // just started: begin on the slower side
+        step = slow;
+        gRateErr = 0;
+        gRateMovedAt = gRateTickAt = now;
+    } else {
+        double dt = MIN(60, MAX(0, now - gRateTickAt));
+        gRateErr += (measured - target) * dt;
+        double bound = target * 30.0;
+        gRateErr = MIN(bound, MAX(-bound, gRateErr));
+        gRateTickAt = now;
+        int want = gRateErr > 0 ? slow : fast;
+        if (want != step && now - gRateMovedAt >= 20) { step = want; gRateMovedAt = now; }
+    }
+    step = MIN(slow, MAX(fast, step));
+    gRateStep = step;
+    int apply = MAX(step, gRateThermal);   // never faster than thermalmonitord wants
+    if (!gRateActive) OKLog(@"wireless charge speed: holding %d mA (steps %d-%d, now %d)", target, fast, slow, apply);
+    if (rateNow != apply) OKRateWrite(apply);
+    gRateOurs = apply;
+    gRateActive = YES;
+    OKRateSave();
+}
 
 static void OKApplyBattery(NSDictionary *prefs, BOOL teardown) {
     NSDictionary *b = OKBatteryProps();
@@ -386,37 +481,12 @@ static void OKApplyBattery(NSDictionary *prefs, BOOL teardown) {
             OKLog(@"on %@ power at %d%% but not charging (reason 0x%x): asked to resume", wireless ? @"wireless" : @"wired", level,
                   [b[@"ChargerData"] isKindOfClass:NSDictionary.class] ? [b[@"ChargerData"][@"NotChargingReason"] unsignedIntValue] : 0);
     }
-    // Wireless Charging Speed: a floor under the charge-rate limit index
-    // thermalmonitord sets as the phone warms up (0 full speed .. 7 slowest).
-    // We only ever make it slower: if thermalmonitord asks for a lower speed
-    // it wins; if it asks for a faster one while on a wireless pad, our floor
-    // goes back on. Less current means less heat, so the battery's own heat
-    // cut-off (which pauses charging) is reached later or not at all.
-    int rateFloor = (!teardown && wireless) ? (int)MIN(7, MAX(0, OKInt(prefs, @"wirelessRate"))) : 0;
-    int rateNow = [b[@"AppleChargeRateLimitIndex"] intValue];
-    // After a restart (update) or in `okctl teardown`, a value equal to the
-    // setting is taken to be ours.
-    if (gRateOurs < 0) {
-        int setting = (int)OKInt(prefs, @"wirelessRate");
-        gRateOurs = (setting > 0 && rateNow == setting) ? setting : 0;
-    }
-    if (rateFloor > 0 && rateNow < rateFloor) {
-        kern_return_t kr = IORegistryEntrySetCFProperty(OKBattery(), CFSTR("AppleChargeRateLimitIndex"), (__bridge CFTypeRef)@(rateFloor));
-        if (gRateOurs != rateFloor) OKLog(@"wireless charge speed capped (index %d, was %d, kr=%d)", rateFloor, rateNow, kr);
-        gRateOurs = rateFloor;
-    } else if (rateFloor == 0 && gRateOurs > 0) {
-        // Ours is no longer wanted. Only undo it if nothing changed it since;
-        // thermalmonitord sets its own value again when its level changes.
-        if (rateNow == gRateOurs) IORegistryEntrySetCFProperty(OKBattery(), CFSTR("AppleChargeRateLimitIndex"), (__bridge CFTypeRef)@0);
-        OKLog(@"wireless charge speed cap released");
-        gRateOurs = 0;
-    }
+    OKApplyWirelessSpeed(prefs, b, teardown, wireless, plugged);
     // Power actually going into the battery (V x A), for the Battery page.
     double intoBattery = [b[@"Voltage"] doubleValue] * [b[@"InstantAmperage"] doubleValue] / 1e6;
     // What the Battery page shows.
     NSDictionary *status = @{
         @"batteryWatts": @(round(MAX(0, intoBattery) * 10) / 10),
-        @"designCapacity": b[@"DesignCapacity"] ?: @0,
         @"level": @(level),
         @"plugged": @(plugged),
         @"wireless": @(wireless),
@@ -447,7 +517,7 @@ static void OKWatchBattery(dispatch_queue_t q) {
     io_object_t note;
     IOServiceAddInterestNotification(port, OKBattery(), "IOGeneralInterest", OKBatteryChanged, NULL, &note);
     dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
-    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC), 60 * NSEC_PER_SEC, 5 * NSEC_PER_SEC);
+    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), 20 * NSEC_PER_SEC, 2 * NSEC_PER_SEC);
     dispatch_source_set_event_handler(t, ^{ @autoreleasepool { OKApplyBattery(OKReadPrefs(), NO); } });
     dispatch_resume(t);
     gBatteryTimer = t;
