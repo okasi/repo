@@ -8,22 +8,6 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Filza is a full file manager for the whole file system. It’s closed source, so OkasiKit can’t include it; this opens it in Sileo.</string>
-			<key>label</key>
-			<string>Files</string>
-		</dict>
-		<dict>
-			<key>action</key>
-			<string>getFilza</string>
-			<key>cell</key>
-			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>Get Filza File Manager</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
 			<string>Solid Glass gives app icons a Liquid Glass look. It’s a theme: install it, then turn it on in OkasiKit → Themes.</string>
 			<key>label</key>
 			<string>Theme</string>
