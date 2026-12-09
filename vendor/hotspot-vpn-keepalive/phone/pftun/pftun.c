@@ -38,9 +38,11 @@
 #include <netinet/in.h>
 #include <netinet/in_systm.h>
 #include <netinet/ip.h>
+#include <netinet/icmp6.h>
 #include <sys/proc_info.h>
 #define ANCHOR "com.apple.internet-sharing"
 #define LABEL "tunshare"
+#define LABEL6 "tunshare6"   /* IPv6 leak block, best effort, separate so it never affects the IPv4 rules */
 #define UTUN_CONTROL_NAME "com.apple.net.utun_control"
 #define UTUN_OPT_IFNAME 2
 #define OWN_ADDR "198.18.0.1"   /* our utun; 198.18.0.0/15 is skipped when looking for the VPN */
@@ -92,7 +94,7 @@ static int add(int act, struct pf_rule *tmpl, const char *poolif, int haspool, c
 	return 0;
 }
 
-static int del(int act) {
+static int del_l(int act, const char *label) {
 	int removed = 0;
 	for (;;) {
 		struct pfioc_rule pr; memset(&pr, 0, sizeof pr);
@@ -103,7 +105,7 @@ static int del(int act) {
 			struct pfioc_rule r; memset(&r, 0, sizeof r);
 			strlcpy(r.anchor, ANCHOR, sizeof r.anchor); r.ticket = t; r.nr = i; r.rule.action = act;
 			if (ioctl(fd, DIOCGETRULE, &r) < 0) continue;
-			if (!strcmp(r.rule.label, LABEL)) { found = i; break; }
+			if (!strcmp(r.rule.label, label)) { found = i; break; }
 		}
 		if (found < 0) return removed;
 		struct pfioc_rule d; memset(&d, 0, sizeof d);
@@ -113,6 +115,7 @@ static int del(int act) {
 		removed++;
 	}
 }
+static int del(int act) { return del_l(act, LABEL); }
 
 
 /* Replies from the VPN utun are forwarded to bridge100. iOS turns this on with the hotspot;
@@ -157,6 +160,39 @@ static int install(const char *tif, const char *taddr, const char *rif) {
 	cidr(&f.dst.addr, hs_net, hs_bits); f.dst.neg = 1;
 	f.rpool.af = AF_INET;
 	if (add(PF_PASS, &f, rif, 1, NULL) < 0) return -1;
+	return 0;
+}
+
+/* With VPN sharing on, clients' IPv6 would still leave through cellular (pftun only tunnels IPv4).
+ * Refuse it on the bridge (block return, so clients fall back to IPv4 at once), except link-local
+ * and multicast, which neighbour discovery and mDNS need:
+ *   pass in quick on bridge100 inet6 to fe80::/10;  pass in quick on bridge100 inet6 to ff00::/8
+ *   block return in quick on bridge100 inet6 all
+ * Best effort: a failure is logged and the IPv4 sharing goes on. */
+static void cidr6(struct pf_addr_wrap *w, const char *ip, int bits) {
+	w->type = PF_ADDR_ADDRMASK;
+	inet_pton(AF_INET6, ip, &w->v.a.addr.v6addr);
+	for (int i = 0; i < 4; i++) {
+		int b = bits - 32 * i;
+		w->v.a.mask.addr32[i] = b >= 32 ? 0xffffffffu : b <= 0 ? 0 : htonl(0xffffffffu << (32 - b));
+	}
+}
+static void v6_del(void) { del_l(PF_PASS, LABEL6); del_l(PF_DROP, LABEL6); }
+static int v6_block(void) {
+	v6_del();
+	struct pf_rule b; memset(&b, 0, sizeof b);
+	b.action = PF_DROP; b.af = AF_INET6; b.direction = PF_IN; b.quick = 1;
+	b.rule_flag = PFRULE_RETURN; b.return_icmp6 = (ICMP6_DST_UNREACH << 8) | ICMP6_DST_UNREACH_ADMIN;
+	strlcpy(b.ifname, hs_if, IFNAMSIZ); strlcpy(b.label, LABEL6, sizeof b.label);
+	if (add(PF_DROP, &b, NULL, 0, NULL) < 0) return -1;
+	const char *ok[] = { "ff00::", "fe80::" }; int bits[] = { 8, 10 };
+	for (int i = 0; i < 2; i++) {
+		struct pf_rule p; memset(&p, 0, sizeof p);
+		p.action = PF_PASS; p.af = AF_INET6; p.direction = PF_IN; p.quick = 1;
+		strlcpy(p.ifname, hs_if, IFNAMSIZ); strlcpy(p.label, LABEL6, sizeof p.label);
+		cidr6(&p.dst.addr, ok[i], bits[i]);
+		if (add(PF_PASS, &p, NULL, 0, NULL) < 0) { v6_del(); return -1; }
+	}
 	return 0;
 }
 
@@ -409,9 +445,10 @@ static int run(void) {
 					int r = install(n, a, own);
 					snprintf(stat, sizeof stat, "%s %s, hotspot %s, killed %d states", a, r ? "FAIL" : "ok", net, r ? 0 : kill_states());
 					logf_("install %s %s", n, stat);
+					if (!r && !getenv("PFTUN_ALLOW_V6")) logf_("IPv6 leak block %s%s", v6_block() ? "FAILED (IPv6 may bypass the VPN)" : "on", "");
 					if (!r) { strlcpy(cur, n, sizeof cur); strlcpy(cur_net, net, sizeof cur_net); } else cur[0] = 0;
 				}
-			} else if (cur[0]) { del(PF_PASS); del(PF_NAT); kill_states(); cur[0] = 0; logf_("cleared%s%s", "", ""); }
+			} else if (cur[0]) { del(PF_PASS); del(PF_NAT); v6_del(); kill_states(); cur[0] = 0; logf_("cleared%s%s", "", ""); }
 			if (now - report >= 60 && pk != last) {
 				snprintf(stat, sizeof stat, "pkts=%llu bytes=%llu bad=%llu big=%llu senderr=%llu throttled=%llu ne_peak=%.1fMB",
 					pk, by, bad, big, err, thr, peak);
@@ -475,7 +512,8 @@ int main(int argc, char **argv) {
 		else return usage();
 	}
 	fd = open("/dev/pf", O_RDWR); if (fd < 0) { perror("/dev/pf"); return 1; }
-	if (!strcmp(argv[1], "del")) { hs_detect(); int r = del(PF_PASS) + del(PF_NAT); printf("removed %d, killed %d states\n", r, kill_states()); return 0; }
+	if (!strcmp(argv[1], "v6test")) { int r = v6_block(); printf("v6 block %s\n", r ? "failed" : "added"); return r; }   /* adds the IPv6 rules only; "del" removes them */
+	if (!strcmp(argv[1], "del")) { hs_detect(); int r = del(PF_PASS) + del(PF_NAT); v6_del(); printf("removed %d, killed %d states\n", r, kill_states()); return 0; }
 	if (!strcmp(argv[1], "run")) return run();
 	return usage();
 }

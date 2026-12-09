@@ -10,8 +10,9 @@
 # not reset its age): the new connection is opened before the old one is closed, and the two connections are
 # offset by half a period, so a fresh assertion always exists. Runs as a child of keepawake.py.
 # Also, wifid stops the hotspot 90 s after the last client leaves (MIS idle timer). While the hotspot is on,
-# hshold asks misctl to re-arm discovery every 60 s, which restarts that timer. If the hotspot is off (mis=0)
-# it is left alone. Without the misctl binary this part is skipped.
+# hshold asks misctl to re-arm discovery every 25 s, which restarts that timer. If the hotspot is off (mis=0)
+# it is left alone. Without the misctl binary, or with HSHOLD_REARM=0 (OkasiKit's hsguard does it instead),
+# this part is skipped.
 import itertools, os, plistlib, re, socket, struct, subprocess, threading, time
 
 import hotspot
@@ -23,7 +24,7 @@ KEEPIDLE = 10      # also send TCP keepalives between requests (Darwin TCP_KEEPA
 KEEPCNT = 6        # a dead client is dropped after ~70 s; a 60 s read timeout used to close the socket itself and put the client to sleep
 REFUSED_BACKOFF = 30  # a freshly joined iPhone can open 62078 a few seconds late; a long backoff delayed the hold by minutes
 MISCTL = os.environ.get('HSHOLD_MISCTL', '/var/jb/usr/local/bin/misctl')
-REARM = 60         # wifid's idle timer is 90 s; disc 1 does not affect connected clients
+REARM = 25         # wifid's idle timer is 90 s; disc 1 does not affect connected clients
 LABELS = ('hshold', 'hshold-b')  # separate assertion names on the client; a fresh suffix is used for every connection
 ROTATE = 240       # the shortest powerd assertion timeout seen was 10 min; the two labels are offset by ROTATE/2
 ARP = re.compile(r'\((\d+\.\d+\.\d+\.\d+)\) at ([0-9a-f:]+) on ' + re.escape(hotspot.IFACE))
@@ -138,8 +139,10 @@ def rearm(was_on):
     return on
 
 log('start')
-use_misctl = os.access(MISCTL, os.X_OK)
-if not use_misctl:
+use_misctl = os.access(MISCTL, os.X_OK) and os.environ.get('HSHOLD_REARM', '1') != '0'
+if os.environ.get('HSHOLD_REARM', '1') == '0':
+    log('discovery re-arming left to hsguard')
+elif not use_misctl:
     log('%s not found: the hotspot may stop 90 s after the last client leaves' % MISCTL)
 mis_on = None
 next_rearm = 0

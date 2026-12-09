@@ -1,0 +1,97 @@
+// Personal Hotspot: record what the user chooses, for the hotspot guard (Tools/hotspot/hsguard.c).
+//
+// The guard restarts sharing whenever it stops without the user turning it off, so it
+// needs to know when the user did turn it off. These hooks write that into notify states:
+//   com.okasi.okasikit/hotspot-intent   1 = the user turned sharing on, 2 = off
+//                                       (Settings › Personal Hotspot › Allow Others to Join,
+//                                        or Control Center when it changes the service)
+//   com.okasi.okasikit/hotspot-cc-off   1 = turned off in Control Center, which only stops the
+//                                       hotspot from being discoverable; the guard then stops
+//                                       re-arming discovery. 0 again when turned back on.
+// The classes live in bundles (ConnectivityModule in SpringBoard, WirelessModemSettings in
+// Settings) that load on demand, so the hooks are installed when their image is loaded.
+
+#import <Foundation/Foundation.h>
+#import <objc/runtime.h>
+#include <mach-o/dyld.h>
+#include <notify.h>
+#include <os/log.h>
+
+#define HS_INTENT "com.okasi.okasikit/hotspot-intent"
+#define HS_CC_OFF "com.okasi.okasikit/hotspot-cc-off"
+
+static void HSSet(const char *name, uint64_t v) {
+    // Tokens stay registered: notifyd drops a name's state when nobody holds it.
+    static int tIntent = -1, tCC = -1;
+    int *t = strcmp(name, HS_INTENT) ? &tCC : &tIntent;
+    if (*t < 0 && notify_register_check(name, t) != NOTIFY_STATUS_OK) { *t = -1; return; }
+    notify_set_state(*t, v);
+    os_log(OS_LOG_DEFAULT, "OkasiKit hotspot: %{public}s = %llu", name, v);
+}
+
+static void HSUserChose(BOOL on) {
+    HSSet(HS_INTENT, on ? 1 : 2);
+    if (on) HSSet(HS_CC_OFF, 0);
+}
+
+@interface CCUIConnectivityHotspotViewController : NSObject
+- (BOOL)_toggleState;
+@end
+
+@interface WirelessModemController : NSObject
+@end
+
+%group HotspotCC
+%hook CCUIConnectivityHotspotViewController
+- (void)buttonTapped:(id)sender {
+    BOOL wasOn = [self respondsToSelector:@selector(_toggleState)] && [self _toggleState];
+    if (wasOn) HSSet(HS_CC_OFF, 1);
+    else HSUserChose(YES);
+    %orig;
+}
+- (void)_setGlobalServiceState:(int)state {
+    if (state == 1022 || state == 1023) HSUserChose(state == 1022);
+    %orig;
+}
+%end
+%end
+
+%group HotspotSettings
+%hook WirelessModemController
+- (void)setInternetTethering:(id)value specifier:(id)spec {
+    if ([value respondsToSelector:@selector(boolValue)]) HSUserChose([value boolValue]);
+    %orig;
+}
+%end
+%hook MISManager
+- (void)setState:(int)state {
+    if (state == 1022 || state == 1023) HSUserChose(state == 1022);
+    %orig;
+}
+%end
+%end
+
+static BOOL gCCDone, gSettingsDone, gIsSpringBoard;
+
+static void HSInstall(void) {
+    if (gIsSpringBoard && !gCCDone && objc_getClass("CCUIConnectivityHotspotViewController")) {
+        gCCDone = YES;
+        %init(HotspotCC);
+    }
+    if (!gIsSpringBoard && !gSettingsDone && objc_getClass("WirelessModemController") && objc_getClass("MISManager")) {
+        gSettingsDone = YES;
+        %init(HotspotSettings);
+    }
+}
+
+static void HSImageAdded(const struct mach_header *mh, intptr_t slide) {
+    // Not under dyld's lock: check on the main queue once the image is set up.
+    if (!(gIsSpringBoard ? gCCDone : gSettingsDone)) dispatch_async(dispatch_get_main_queue(), ^{ HSInstall(); });
+}
+
+%ctor {
+    NSString *proc = [NSProcessInfo processInfo].processName;
+    gIsSpringBoard = [proc isEqualToString:@"SpringBoard"];
+    if (!gIsSpringBoard && ![proc isEqualToString:@"Preferences"]) return;
+    _dyld_register_func_for_add_image(HSImageAdded);   // also called for images already loaded
+}

@@ -33,5 +33,7 @@ chmod 755 $J/usr/libexec/okctl
 
 # Restart the hooked daemons so the new code loads (all restart on demand)
 killall appstored installd 2>/dev/null
+# Native hotspot daemons: launchd (KeepAlive) starts the updated binaries again within seconds
+killall hsguard pftun 2>/dev/null
 for p in $(ps -A -o pid=,comm= | grep '/containermanagerd$' | sed 's/^ *//' | cut -d' ' -f1); do kill -9 "$p"; done
 exit 0

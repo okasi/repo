@@ -7,12 +7,12 @@ Architectures: iphoneos-arm64
 Components: main
 Description: okasi's jailbreak tweaks
 MD5Sum:
- 7d300707a662e38705fdb36c4ed09bf6 1327 Packages
- ff55276111aa8feb3df8a3cf7d00eaab 842 Packages.bz2
- 0f6c91ccc0d2bc154b73e621ac65c496 781 Packages.gz
- 29a23cd8579ee33cafe1f3178cd2a5dc 872 Packages.xz
+ 6545d4e54252934212cfaa3b03ca3a7d 1327 Packages
+ 252da4672327e9a89fe64171b7655742 841 Packages.bz2
+ b5abde57d6e53d13f94ed5f354bbeb27 781 Packages.gz
+ d14dd7fe3ee912aef5e3029ef74c14cf 876 Packages.xz
 SHA256:
- d3faaa8e16da6c7b34aa935349c42da5fe48a240c7f08ec74f52d14ab3549abb 1327 Packages
- 7331d804bff1de56219419deb9ee1c9c7f198f26c100cd79480fa67e42c08653 842 Packages.bz2
- fb470aa3c5588ecf7e7fcda29495c99268b9c23edffa868ab2b3c8ac7d8b7546 781 Packages.gz
- 19222fd74df1b8b37a76bda62b807386e759c958061dd0e1361808359856269b 872 Packages.xz
+ 3896fbff8674a77a57bc2f251649aa65336fd67682408c98b8495d24dbd0e50d 1327 Packages
+ d81ac37aeeb6badfb0534d58dad450a99eae67b44878d0e6d392bde974f075a3 841 Packages.bz2
+ 40d17a740e9ca53da8401d80854bbcdff2e7bc031b24b491e0a1cce7819d954e 781 Packages.gz
+ 6346149cc466823ba584e3e0dedbe10de642d1f9f343b8fe38fab7465bb7ee07 876 Packages.xz

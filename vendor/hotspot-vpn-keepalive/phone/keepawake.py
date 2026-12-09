@@ -96,4 +96,4 @@ while True:
     elif not want and held:
         log('releasing (battery, no hotspot)')
         release()
-    time.sleep(20)
+    time.sleep(10)
