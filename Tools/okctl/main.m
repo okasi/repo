@@ -5,8 +5,10 @@
 //   - per-app data containers (creates/destroys the backing MCM containers)
 //
 //   - charge limit (pauses charging at a level) and Clean Up
+//   - Remote Access: runs tailscaled and keeps its name and hotspot route in step
 //
-// usage: okctl daemon | apply | containers | teardown | status | clean | battery | set <key> <value>
+// usage: okctl daemon | apply | containers | teardown | status | clean | battery | tailscale | set <key> <value>
+//        okctl exec <MB> <program> [args...]   (raise the memory limit, then run program)
 
 #import <Foundation/Foundation.h>
 #import <os/log.h>
@@ -18,6 +20,14 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <dlfcn.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <net/if_dl.h>
+#include <net/route.h>          // from the XNU headers (.deps/xnu); the iOS SDK has none
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #import <objc/message.h>
 #import "../../Shared/OKContainersState.h"
 
@@ -41,6 +51,7 @@ extern char **environ;
 @end
 
 static os_log_t gLog;
+static BOOL gDaemon;
 
 static void OKLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1, 2);
 static void OKLog(NSString *fmt, ...) {
@@ -67,6 +78,11 @@ static int OKRun(NSArray<NSString *> *argv) {
 }
 
 static int OKLaunchctl(NSString *verb, NSString *plist) { return OKRun(@[ @LAUNCHCTL, verb, plist ]); }
+
+// Like OKRun, without waiting (the child is reaped on a background queue).
+static void OKRunDetached(NSArray<NSString *> *argv) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ OKRun(argv); });
+}
 
 static void OKKillAll(const char *name) {
     int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0 };
@@ -122,6 +138,381 @@ static void OKApplyHotspot(NSDictionary *prefs, BOOL teardown) {
     OKEnsureDaemon(@"com.okasi.okasikit.pftun", vpn ? OKDaemonPlist(@"com.okasi.okasikit.pftun",
         @[ @"/var/jb/usr/local/bin/pftun", @"run" ], @"/var/jb/var/log/pftun.log", nil) : nil);
     if (hadVPN && !vpn) OKRun(@[ @"/var/jb/usr/local/bin/pftun", @"del" ]);   // remove pf rules right away
+}
+
+#pragma mark - Remote Access (Tailscale)
+
+// tailscaled runs in userspace-networking mode: it reaches hotspot devices
+// with ordinary sockets from the phone (source 172.20.10.1), so there's no
+// utun, no kernel forwarding, and nothing for pftun's route-to rule to catch.
+// launchd gives /var/jb daemons a 6 MB memory limit, so it's started through
+// `okctl exec`, which raises the limit and then execs it.
+#define TS_BIN       JB("/usr/local/bin/tailscaled")
+#define TS_CLI       JB("/usr/local/bin/tailscale")
+#define TS_LOG       JB("/var/log/tailscaled.log")
+#define TS_LABEL     @"com.okasi.okasikit.tailscaled"
+#define TS_SOCK      "/var/run/tailscaled.socket"
+#define TS_SUBNET    @"172.20.10.0/28"     // iOS's hotspot network
+#define TS_MEMORY_MB @"200"
+
+int memorystatus_control(uint32_t cmd, int32_t pid, uint32_t flags, void *buf, size_t size);
+CFStringRef SCDynamicStoreCopyComputerName(void *store, CFStringEncoding *encoding);
+
+static dispatch_queue_t gTSQueue;
+static NSString *gTSLastState;
+
+// One call to tailscaled's LocalAPI over its unix socket (HTTP/1.0, so the
+// answer is never chunked). nil if tailscaled isn't up.
+static id OKTSLocalAPI(NSString *method, NSString *path) {
+    int s = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (s < 0) return nil;
+    struct timeval tv = { 5, 0 };
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    struct sockaddr_un a = { .sun_family = AF_UNIX };
+    strlcpy(a.sun_path, TS_SOCK, sizeof a.sun_path);
+    NSMutableData *d = [NSMutableData data];
+    if (connect(s, (struct sockaddr *)&a, sizeof a) == 0) {
+        NSString *req = [NSString stringWithFormat:@"%@ %@ HTTP/1.0\r\nHost: local-tailscaled.sock\r\n\r\n", method, path];
+        if (write(s, req.UTF8String, strlen(req.UTF8String)) > 0) {
+            char buf[16384];
+            ssize_t n;
+            while ((n = read(s, buf, sizeof buf)) > 0) [d appendBytes:buf length:(NSUInteger)n];
+        }
+    }
+    close(s);
+    NSRange sep = [d rangeOfData:[@"\r\n\r\n" dataUsingEncoding:NSUTF8StringEncoding] options:0 range:NSMakeRange(0, d.length)];
+    if (sep.location == NSNotFound) return nil;
+    NSString *head = [[NSString alloc] initWithData:[d subdataWithRange:NSMakeRange(0, sep.location)] encoding:NSUTF8StringEncoding];
+    if (![head hasPrefix:@"HTTP/1.0 200"] && ![head hasPrefix:@"HTTP/1.1 200"]) return nil;
+    NSData *body = [d subdataWithRange:NSMakeRange(NSMaxRange(sep), d.length - NSMaxRange(sep))];
+    return [NSJSONSerialization JSONObjectWithData:body options:0 error:nil];
+}
+
+// The name set in Settings → General → About → Name (follows renames),
+// as a DNS label.
+static NSString *OKDeviceName(void) {
+    CFStringRef cn = SCDynamicStoreCopyComputerName(NULL, NULL);
+    NSString *n = cn ? (__bridge_transfer NSString *)cn : nil;
+    if (!n.length) { char h[256] = { 0 }; gethostname(h, sizeof h - 1); n = @(h); }
+    // Tailscale takes a DNS label: "Okasi's iPhone 8" -> "okasis-iphone-8".
+    n = [[n stringByFoldingWithOptions:NSDiacriticInsensitiveSearch locale:nil] lowercaseString];
+    NSMutableString *label = [NSMutableString string];
+    for (NSUInteger i = 0; i < n.length; i++) {
+        unichar c = [n characterAtIndex:i];
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) [label appendFormat:@"%C", c];
+        else if (c == '\'' || c == 0x2019) continue;
+        else if (label.length && ![label hasSuffix:@"-"]) [label appendString:@"-"];
+    }
+    while ([label hasSuffix:@"-"]) [label deleteCharactersInRange:NSMakeRange(label.length - 1, 1)];
+    if (label.length > 63) label = [[label substringToIndex:63] mutableCopy];
+    while ([label hasSuffix:@"-"]) [label deleteCharactersInRange:NSMakeRange(label.length - 1, 1)];
+    return label.length ? label : @"iphone";
+}
+
+// The hotspot's network while it's up (bridge100), else iOS's usual one.
+static NSString *OKHotspotSubnet(void) {
+    NSString *net = nil;
+    struct ifaddrs *ifs = NULL;
+    if (getifaddrs(&ifs) != 0) return TS_SUBNET;
+    for (struct ifaddrs *i = ifs; i; i = i->ifa_next) {
+        if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || !i->ifa_netmask || strcmp(i->ifa_name, "bridge100") != 0) continue;
+        uint32_t addr = ntohl(((struct sockaddr_in *)i->ifa_addr)->sin_addr.s_addr);
+        uint32_t mask = ntohl(((struct sockaddr_in *)i->ifa_netmask)->sin_addr.s_addr);
+        struct in_addr n = { htonl(addr & mask) };
+        net = [NSString stringWithFormat:@"%s/%d", inet_ntoa(n), __builtin_popcount(mask)];
+        break;
+    }
+    freeifaddrs(ifs);
+    return net ?: TS_SUBNET;
+}
+
+// bootpd's leases: MAC -> the name the device gave when it asked for an address.
+static NSString *OKMac(NSString *m) {   // "2:0:5e:10:0:1" -> "02:00:5e:10:00:01"
+    NSMutableArray *parts = [NSMutableArray array];
+    for (NSString *b in [m.lowercaseString componentsSeparatedByString:@":"]) [parts addObject:b.length == 1 ? [@"0" stringByAppendingString:b] : b];
+    return [parts componentsJoinedByString:@":"];
+}
+
+static NSDictionary *OKLeaseNames(void) {
+    NSString *txt = [NSString stringWithContentsOfFile:@"/var/db/dhcpd_leases" encoding:NSUTF8StringEncoding error:nil];
+    NSMutableDictionary *names = [NSMutableDictionary dictionary];
+    for (NSString *block in [txt componentsSeparatedByString:@"}"]) {
+        NSString *name = nil, *mac = nil;
+        for (NSString *raw in [block componentsSeparatedByString:@"\n"]) {
+            NSString *line = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+            if ([line hasPrefix:@"name="]) name = [line substringFromIndex:5];
+            if ([line hasPrefix:@"hw_address=1,"]) mac = OKMac([line substringFromIndex:13]);
+        }
+        if (name.length && mac) names[mac] = name;
+    }
+    return names;
+}
+
+// Devices on the hotspot: the ARP table's entries on bridge100 (the kernel
+// drops one about 20 minutes after the device was last heard from).
+static NSArray *OKHotspotClients(NSString **ownIP) {
+    unsigned idx = if_nametoindex("bridge100");
+    NSString *own = nil;
+    struct ifaddrs *ifs = NULL;
+    if (getifaddrs(&ifs) == 0) {
+        for (struct ifaddrs *i = ifs; i; i = i->ifa_next)
+            if (i->ifa_addr && i->ifa_addr->sa_family == AF_INET && strcmp(i->ifa_name, "bridge100") == 0)
+                own = @(inet_ntoa(((struct sockaddr_in *)i->ifa_addr)->sin_addr));
+        freeifaddrs(ifs);
+    }
+    if (ownIP) *ownIP = own;
+    if (!idx || !own) return @[];
+    int mib[6] = { CTL_NET, PF_ROUTE, 0, AF_INET, NET_RT_FLAGS, RTF_LLINFO };
+    size_t len = 0;
+    if (sysctl(mib, 6, NULL, &len, NULL, 0) != 0 || !len) return @[];
+    char *buf = malloc(len);
+    NSMutableArray *out = [NSMutableArray array];
+    if (sysctl(mib, 6, buf, &len, NULL, 0) == 0) {
+        NSDictionary *names = OKLeaseNames();
+        for (char *p = buf; p < buf + len; p += ((struct rt_msghdr *)p)->rtm_msglen) {
+            struct rt_msghdr *rtm = (struct rt_msghdr *)p;
+            if (rtm->rtm_msglen == 0) break;
+            struct sockaddr_in *sin = (struct sockaddr_in *)(rtm + 1);
+            size_t sl = sin->sin_len ? (1 + ((sin->sin_len - 1) | (sizeof(uint32_t) - 1))) : sizeof(uint32_t);
+            struct sockaddr_dl *sdl = (struct sockaddr_dl *)((char *)sin + sl);
+            if (sdl->sdl_family != AF_LINK || sdl->sdl_index != idx || sdl->sdl_alen != 6) continue;
+            const unsigned char *m = (const unsigned char *)LLADDR(sdl);
+            if (m[0] & 1) continue;   // broadcast / multicast
+            NSString *ip = @(inet_ntoa(sin->sin_addr));
+            if ([ip isEqual:own]) continue;
+            NSString *mac = [NSString stringWithFormat:@"%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]];
+            [out addObject:@{ @"ip": ip, @"mac": mac, @"name": names[mac] ?: @"" }];
+        }
+    }
+    free(buf);
+    [out sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [a[@"ip"] compare:b[@"ip"] options:NSNumericSearch];
+    }];
+    return out;
+}
+
+// What each hotspot device is (okasikit-identify's answer), by MAC, so it's
+// worked out once per device rather than on every refresh.
+#define OK_DEVICES_PATH @"/var/jb/var/mobile/Library/OkasiKit/hotspot-devices.plist"
+#define IDENTIFY_BIN    JB("/usr/libexec/okasikit-identify")
+static dispatch_queue_t gIdentifyQueue;
+static NSMutableSet *gIdentifying;
+static void OKTSSyncAsync(void);
+
+// Like OKRun, returning what the program printed.
+static NSData *OKRunOutput(NSArray<NSString *> *argv) {
+    int fd[2];
+    if (pipe(fd) != 0) return nil;
+    char **args = calloc(argv.count + 1, sizeof(char *));
+    for (NSUInteger i = 0; i < argv.count; i++) args[i] = (char *)argv[i].UTF8String;
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, fd[1], 1);
+    posix_spawn_file_actions_addclose(&fa, fd[0]);
+    posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
+    pid_t pid;
+    NSMutableData *d = [NSMutableData data];
+    int ok = posix_spawn(&pid, args[0], &fa, NULL, args, environ);
+    close(fd[1]);
+    if (ok == 0) {
+        char buf[4096];
+        ssize_t n;
+        while ((n = read(fd[0], buf, sizeof buf)) > 0) [d appendBytes:buf length:(NSUInteger)n];
+        waitpid(pid, NULL, 0);
+    }
+    close(fd[0]);
+    posix_spawn_file_actions_destroy(&fa);
+    free(args);
+    return ok == 0 ? d : nil;
+}
+
+static void OKIdentify(NSString *ip, NSString *mac) {
+    if (!gIdentifyQueue) {
+        gIdentifyQueue = dispatch_queue_create("com.okasi.okasikit.identify", DISPATCH_QUEUE_SERIAL);
+        gIdentifying = [NSMutableSet set];
+    }
+    @synchronized (gIdentifying) {
+        if ([gIdentifying containsObject:mac]) return;
+        [gIdentifying addObject:mac];
+    }
+    dispatch_async(gIdentifyQueue, ^{ @autoreleasepool {
+        NSData *out = OKRunOutput(@[ JB("/usr/bin/python3"), IDENTIFY_BIN, ip, mac ]);
+        NSDictionary *info = out.length ? [NSJSONSerialization JSONObjectWithData:out options:0 error:nil] : nil;
+        NSMutableDictionary *all = [[NSDictionary dictionaryWithContentsOfFile:OK_DEVICES_PATH] mutableCopy] ?: [NSMutableDictionary dictionary];
+        BOOL isNew = !all[mac];
+        if ([info isKindOfClass:NSDictionary.class]) {
+            all[mac] = @{ @"ip": ip, @"checked": [NSDate date], @"info": info };
+            if (isNew) OKLog(@"hotspot device %@: %@ (%@)", ip, info[@"name"], [info[@"kind"] length] ? info[@"kind"] : @"unknown kind");
+        } else {
+            // Leave a stamp so a failing check isn't retried every 30 s.
+            NSMutableDictionary *e = [all[mac] mutableCopy] ?: [NSMutableDictionary dictionary];
+            e[@"ip"] = ip; e[@"checked"] = [NSDate date];
+            all[mac] = e;
+        }
+        // Forget devices not seen for a month.
+        for (NSString *m in all.allKeys)
+            if (-[all[m][@"checked"] timeIntervalSinceNow] > 30 * 86400) [all removeObjectForKey:m];
+        [all writeToFile:OK_DEVICES_PATH atomically:YES];
+        chown(OK_DEVICES_PATH.fileSystemRepresentation, 501, 501);
+        @synchronized (gIdentifying) { [gIdentifying removeObject:mac]; }
+        OKTSSyncAsync();
+    } });
+}
+
+// Add names and details to the ARP list; check devices that are new, moved
+// to another address, or last checked over 15 minutes ago.
+static NSArray *OKDescribeClients(NSArray *clients) {
+    NSDictionary *known = [NSDictionary dictionaryWithContentsOfFile:OK_DEVICES_PATH] ?: @{};
+    NSMutableArray *out = [NSMutableArray array];
+    BOOL can = [[NSFileManager defaultManager] isExecutableFileAtPath:IDENTIFY_BIN];
+    for (NSDictionary *c in clients) {
+        NSMutableDictionary *d = [c mutableCopy];
+        NSDictionary *k = known[c[@"mac"]];
+        NSDictionary *info = [k[@"info"] isKindOfClass:NSDictionary.class] ? k[@"info"] : nil;
+        if (info) d[@"info"] = info;
+        BOOL stale = !k || ![k[@"ip"] isEqual:c[@"ip"]] || -[k[@"checked"] timeIntervalSinceNow] > 15 * 60;
+        if (can && stale) OKIdentify(c[@"ip"], c[@"mac"]);
+        if (!info && can) d[@"identifying"] = @YES;
+        [out addObject:d];
+    }
+    return out;
+}
+
+static void OKTSWriteState(NSDictionary *state) {
+    NSMutableDictionary *old = [[NSDictionary dictionaryWithContentsOfFile:OK_TAILSCALE_PATH] mutableCopy];
+    [old removeObjectForKey:@"updated"];
+    if ([old isEqualToDictionary:state]) return;
+    NSMutableDictionary *d = [state mutableCopy];
+    d[@"updated"] = [NSDate date];
+    [[NSFileManager defaultManager] createDirectoryAtPath:OK_CONTAINERS_DIR withIntermediateDirectories:YES attributes:nil error:nil];
+    [d writeToFile:OK_TAILSCALE_PATH atomically:YES];
+    chown(OK_TAILSCALE_PATH.fileSystemRepresentation, 501, 501);
+    notify_post(OK_NOTIFY_TS_CHANGED);
+    NSString *st = state[@"state"];
+    if (![st isEqual:gTSLastState]) OKLog(@"tailscale: %@%@", st, [st isEqual:@"Running"] ? [NSString stringWithFormat:@" as %@ (%@)", state[@"name"], state[@"ip"]] : @"");
+    gTSLastState = st;
+}
+
+// tailscaled's log isn't ours to quieten; keep it from filling the disk.
+static void OKTSTrimLog(void) {
+    struct stat st;
+    if (stat(TS_LOG.fileSystemRepresentation, &st) != 0 || st.st_size < 2 * 1024 * 1024) return;
+    NSString *old = [TS_LOG stringByAppendingString:@".old"];
+    [[NSFileManager defaultManager] removeItemAtPath:old error:nil];
+    [[NSFileManager defaultManager] copyItemAtPath:TS_LOG toPath:old error:nil];
+    truncate(TS_LOG.fileSystemRepresentation, 0);   // launchd appends, so writing carries on at the start
+}
+
+static NSArray *OKTSWantRoutes(NSDictionary *prefs) {
+    return OKBool(prefs, @"tailscaleShareHotspot") ? @[ OKHotspotSubnet() ] : @[];
+}
+
+static NSArray *OKTSUpArgs(NSDictionary *prefs) {
+    return @[ TS_CLI, @"up", @"--reset", [@"--hostname=" stringByAppendingString:OKDeviceName()],
+              [@"--advertise-routes=" stringByAppendingString:[OKTSWantRoutes(prefs) componentsJoinedByString:@","]], @"--timeout=20s" ];
+}
+
+// Read tailscaled's state, put the device name and hotspot route right, and
+// record what the Settings pane shows. Runs on gTSQueue.
+static void OKTSSync(NSDictionary *prefs) {
+    if (!OKBool(prefs, @"tailscaleEnabled")) { OKTSWriteState(@{ @"enabled": @NO, @"state": @"Off" }); return; }
+    NSString *hotspotIP = nil;
+    NSArray *clients = OKHotspotClients(&hotspotIP);
+    OKTSTrimLog();
+    NSDictionary *st = OKTSLocalAPI(@"GET", @"/localapi/v0/status");
+    if (![st isKindOfClass:NSDictionary.class]) { OKTSWriteState(@{ @"enabled": @YES, @"state": @"Starting" }); return; }
+    NSString *backend = st[@"BackendState"] ?: @"NoState";
+    NSDictionary *me = [st[@"Self"] isKindOfClass:NSDictionary.class] ? st[@"Self"] : @{};
+    BOOL loggedIn = [st[@"HaveNodeKey"] boolValue] && ![backend isEqual:@"NeedsLogin"];
+    NSArray *want = OKTSWantRoutes(prefs);
+    NSString *name = OKDeviceName();
+    if (loggedIn) {
+        NSDictionary *tp = OKTSLocalAPI(@"GET", @"/localapi/v0/prefs");
+        NSArray *have = [tp[@"AdvertiseRoutes"] isKindOfClass:NSArray.class] ? tp[@"AdvertiseRoutes"] : @[];
+        if ([backend isEqual:@"Stopped"]) {
+            OKLog(@"tailscale: was stopped, starting it");
+            OKRun(OKTSUpArgs(prefs));
+        } else if (tp && (![tp[@"Hostname"] isEqual:name] || ![have isEqualToArray:want])) {
+            OKLog(@"tailscale: name %@, sharing %@", name, want.count ? want[0] : @"nothing");
+            OKRun(@[ TS_CLI, @"set", [@"--hostname=" stringByAppendingString:name],
+                     [@"--advertise-routes=" stringByAppendingString:[want componentsJoinedByString:@","]] ]);
+        }
+    }
+    NSString *ip = @"";
+    for (NSString *a in [me[@"TailscaleIPs"] isKindOfClass:NSArray.class] ? me[@"TailscaleIPs"] : @[])
+        if ([a rangeOfString:@":"].location == NSNotFound) { ip = a; break; }
+    NSArray *primary = [me[@"PrimaryRoutes"] isKindOfClass:NSArray.class] ? me[@"PrimaryRoutes"] : @[];
+    NSString *dns = [me[@"DNSName"] isKindOfClass:NSString.class] ? me[@"DNSName"] : @"";
+    if ([dns hasSuffix:@"."]) dns = [dns substringToIndex:dns.length - 1];
+    NSDictionary *tailnet = [st[@"CurrentTailnet"] isKindOfClass:NSDictionary.class] ? st[@"CurrentTailnet"] : @{};
+    OKTSWriteState(@{
+        @"enabled": @YES,
+        @"state": backend,
+        @"loggedIn": @(loggedIn),
+        @"authURL": [st[@"AuthURL"] isKindOfClass:NSString.class] ? st[@"AuthURL"] : @"",
+        @"name": dns.length ? [dns componentsSeparatedByString:@"."][0] : ([me[@"HostName"] isKindOfClass:NSString.class] ? me[@"HostName"] : name),
+        @"dnsName": dns,
+        @"ip": ip,
+        @"tailnet": [tailnet[@"Name"] isKindOfClass:NSString.class] ? tailnet[@"Name"] : @"",
+        @"subnet": want.count ? want[0] : @"",
+        @"subnetApproved": @(want.count && [primary containsObject:want[0]]),
+        @"hotspotOn": @(hotspotIP != nil),
+        @"clients": OKDescribeClients(clients),
+    });
+}
+
+static void OKTSSyncAsync(void) {
+    dispatch_async(gTSQueue, ^{ @autoreleasepool { OKTSSync(OKReadPrefs()); } });
+}
+
+// Log In: start an interactive login (`tailscale up` returns after its
+// timeout; the login stays open in tailscaled) and publish the link as soon
+// as it appears, for the pane to open in Safari.
+static void OKTSLogin(void) {
+    dispatch_async(gTSQueue, ^{
+        NSDictionary *prefs = OKReadPrefs();
+        if (!OKBool(prefs, @"tailscaleEnabled")) return;
+        OKLog(@"tailscale: login requested");
+        OKRunDetached(OKTSUpArgs(prefs));
+        for (int i = 0; i < 20; i++) {
+            usleep(1000 * 1000);
+            @autoreleasepool { OKTSSync(prefs); }
+            NSDictionary *s = [NSDictionary dictionaryWithContentsOfFile:OK_TAILSCALE_PATH];
+            if ([s[@"authURL"] length] || [s[@"loggedIn"] boolValue]) break;
+        }
+    });
+}
+
+static void OKTSLogout(void) {
+    dispatch_async(gTSQueue, ^{
+        OKLog(@"tailscale: logging out");
+        OKRun(@[ TS_CLI, @"logout" ]);
+        @autoreleasepool { OKTSSync(OKReadPrefs()); }
+    });
+}
+
+static void OKApplyTailscale(NSDictionary *prefs, BOOL teardown) {
+    // A hand-made install from before OkasiKit shipped Tailscale (same state
+    // folder, so the login carries over): take it over and keep it on.
+    NSString *legacy = [LD_DIR stringByAppendingString:@"/com.tailscale.tailscaled.plist"];
+    if (!teardown && [[NSFileManager defaultManager] fileExistsAtPath:legacy]) {
+        if (![NSDictionary dictionaryWithContentsOfFile:OK_SETTINGS_PATH][@"tailscaleEnabled"]) {
+            OKWriteSetting(@"tailscaleEnabled", @YES);
+            prefs = OKReadPrefs();
+        }
+        OKEnsureDaemon(@"com.tailscale.tailscaled", nil);
+        [[NSFileManager defaultManager] removeItemAtPath:JB("/usr/local/bin/tsjetsam") error:nil];
+    }
+    BOOL on = !teardown && OKBool(prefs, @"tailscaleEnabled") && [[NSFileManager defaultManager] isExecutableFileAtPath:TS_BIN];
+    [[NSFileManager defaultManager] createDirectoryAtPath:JB("/var/lib/tailscale") withIntermediateDirectories:YES
+                                               attributes:@{ NSFilePosixPermissions: @0700 } error:nil];
+    OKEnsureDaemon(TS_LABEL, on ? OKDaemonPlist(TS_LABEL,
+        @[ JB("/usr/libexec/okctl"), @"exec", TS_MEMORY_MB, TS_BIN, @"--tun=userspace-networking",
+           @"--statedir=/var/jb/var/lib/tailscale", @"--port=41641", @"--no-logs-no-support" ],
+        TS_LOG, @{ @"GOMEMLIMIT": @"120MiB" }) : nil);
+    if (teardown) { OKTSWriteState(@{ @"enabled": @NO, @"state": @"Off" }); return; }
+    if (gDaemon) OKTSSyncAsync();
 }
 
 #pragma mark - System services
@@ -341,7 +732,6 @@ static void OKApplyNoPauseAsync(NSDictionary *prefs) {
     dispatch_async(q, ^{ @autoreleasepool { OKApplyNoPause(prefs, NO); } });
 }
 
-static BOOL gDaemon;
 static int gWasPlugged = -1;
 static CFAbsoluteTime gKickAt;
 static int gKicks;
@@ -593,6 +983,7 @@ static void OKClean(void) {
 static void OKApply(BOOL teardown) {
     NSDictionary *prefs = OKReadPrefs();
     OKApplyHotspot(prefs, teardown);
+    OKApplyTailscale(prefs, teardown);
     OKApplyServices(prefs, teardown);
     OKApplyBattery(prefs, teardown);
     if (gDaemon && !teardown) OKApplyNoPauseAsync(prefs);
@@ -659,6 +1050,22 @@ int main(int argc, char *argv[]) {
         gLog = os_log_create("com.okasi.okasikit", "okctl");
         NSString *cmd = argc > 1 ? @(argv[1]) : @"status";
         if (getuid() != 0) { fprintf(stderr, "okctl must run as root\n"); return 1; }
+        gTSQueue = dispatch_queue_create("com.okasi.okasikit.tailscale", DISPATCH_QUEUE_SERIAL);
+        if ([cmd isEqual:@"exec"]) {
+            // The limit belongs to the process, so it carries over the exec.
+            if (argc < 4) { fprintf(stderr, "usage: okctl exec <MB> <program> [args...]\n"); return 1; }
+            int32_t mb = atoi(argv[2]);
+            int32_t lim[4] = { mb, 1, mb, 1 };   // active / inactive limit, fatal
+            if (memorystatus_control(7 /* SET_MEMLIMIT_PROPERTIES */, getpid(), 0, lim, sizeof lim) != 0) perror("memorystatus_control");
+            execv(argv[3], argv + 3);
+            perror(argv[3]);
+            return 1;
+        }
+        if ([cmd isEqual:@"tailscale"]) {
+            OKTSSync(OKReadPrefs());
+            printf("%s\n", [NSDictionary dictionaryWithContentsOfFile:OK_TAILSCALE_PATH].description.UTF8String);
+            return 0;
+        }
         if ([cmd isEqual:@"apply"]) { OKApply(NO); return 0; }
         if ([cmd isEqual:@"teardown"]) { OKApply(YES); return 0; }
         if ([cmd isEqual:@"containers"]) return OKContainersCLI(argc, argv);
@@ -670,7 +1077,7 @@ int main(int argc, char *argv[]) {
                    OKContainersLoad().description.UTF8String, [NSDictionary dictionaryWithContentsOfFile:UNLOADED_PATH].description.UTF8String);
             return 0;
         }
-        if (![cmd isEqual:@"daemon"]) { fprintf(stderr, "usage: okctl daemon | apply | teardown | status | clean | battery | set <key> <value> | containers [list|new|switch|delete]\n"); return 1; }
+        if (![cmd isEqual:@"daemon"]) { fprintf(stderr, "usage: okctl daemon | apply | teardown | status | clean | battery | tailscale | set <key> <value> | containers [list|new|switch|delete] | exec <MB> <program> [args...]\n"); return 1; }
         gDaemon = YES;
 
         OKLog(@"okctl daemon starting");
@@ -715,7 +1122,15 @@ int main(int argc, char *argv[]) {
         notify_register_dispatch(OK_NOTIFY_APPLY, &token, q, ^(int t) { @autoreleasepool { OKApply(NO); } });
         notify_register_dispatch(OK_NOTIFY_CONT_REQUEST, &token, q, ^(int t) { @autoreleasepool { OKProcessContainers(YES); } });
         notify_register_dispatch(OK_NOTIFY_CLEAN, &token, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^(int t) { @autoreleasepool { OKClean(); } });
+        notify_register_dispatch(OK_NOTIFY_TS_REFRESH, &token, q, ^(int t) { OKTSSyncAsync(); });
+        notify_register_dispatch(OK_NOTIFY_TS_LOGIN, &token, q, ^(int t) { OKTSLogin(); });
+        notify_register_dispatch(OK_NOTIFY_TS_LOGOUT, &token, q, ^(int t) { OKTSLogout(); });
         OKWatchBattery(q);
+        // Remote Access: follow login, approval and device-name changes.
+        dispatch_source_t tst = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, gTSQueue);
+        dispatch_source_set_timer(tst, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), 30 * NSEC_PER_SEC, 5 * NSEC_PER_SEC);
+        dispatch_source_set_event_handler(tst, ^{ @autoreleasepool { OKTSSync(OKReadPrefs()); } });
+        dispatch_resume(tst);
         dispatch_sync(q, ^{ @autoreleasepool { OKApply(NO); OKProcessContainers(NO); } });
         // Solid Glass 27 (the "Default (iOS 27)" icon theme): installed once per
         // phone, after the package manager that installed OkasiKit finishes.

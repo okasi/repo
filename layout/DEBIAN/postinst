@@ -28,8 +28,11 @@ chmod 755 $J/usr/libexec/okctl
 "$LC" unload "$D" 2>/dev/null
 "$LC" load "$D"
 
-# MuffinStore
-[ -x $J/usr/bin/uicache ] && $J/usr/bin/uicache -p $J/Applications/MuffinStore.app 2>/dev/null
+# MuffinStore, and the OkasiKit Home Screen icon (opens Settings → OkasiKit)
+if [ -x $J/usr/bin/uicache ]; then
+    $J/usr/bin/uicache -p $J/Applications/MuffinStore.app 2>/dev/null
+    $J/usr/bin/uicache -p $J/Applications/OkasiKit.app 2>/dev/null
+fi
 
 # Restart the hooked daemons so the new code loads (all restart on demand)
 killall appstored installd 2>/dev/null

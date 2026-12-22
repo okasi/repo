@@ -1,0 +1,401 @@
+#!/var/jb/usr/bin/python3
+# Works out what a device on the Personal Hotspot is, for the Remote Access
+# page. okctl runs it once per new device (and every 15 minutes after that).
+#   okasikit-identify <ip> <mac>   -> one JSON object on stdout
+# Everything is asked of the device itself (unicast), and every probe has a
+# short timeout; the probes run in parallel so a silent device takes ~3 s.
+import json, os, re, socket, ssl, struct, sys, tempfile, threading, urllib.request
+
+OUI = '/var/jb/usr/share/okasikit/oui.txt'   # "XXXXXX<TAB>Vendor", sorted (Wireshark's manuf)
+T = 1.5
+
+# Common service ports and what they suggest.
+PORTS = {21: 'FTP', 22: 'SSH', 23: 'Telnet', 53: 'DNS', 80: 'Web', 443: 'Web (HTTPS)', 445: 'File sharing (SMB)',
+         515: 'Printing (LPD)', 548: 'File sharing (AFP)', 554: 'Video stream (RTSP)', 631: 'Printing (IPP)',
+         1883: 'MQTT', 3389: 'Remote Desktop', 4443: 'Web (HTTPS)', 5000: 'Web', 5001: 'Web (HTTPS)', 5900: 'Screen sharing (VNC)',
+         6053: 'ESPHome', 7000: 'AirPlay', 8000: 'Web', 8008: 'Google Cast', 8009: 'Google Cast', 8080: 'Web', 8081: 'Web',
+         8443: 'Web (HTTPS)', 8883: 'MQTT (TLS)', 9000: 'Web', 9100: 'Printing (raw)', 9443: 'Web (HTTPS)', 49152: 'UPnP',
+         62078: 'iPhone/iPad sync'}
+TLS_FIRST = {443, 4443, 5001, 8443, 9443, 8883}
+
+SERVICES = {'_ipp': 'Printing (IPP)', '_ipps': 'Printing (IPP)', '_printer': 'Printing (LPD)', '_pdl-datastream': 'Printing (raw)',
+            '_uscan': 'Scanner', '_scanner': 'Scanner', '_airplay': 'AirPlay', '_raop': 'AirPlay audio', '_googlecast': 'Google Cast',
+            '_hap': 'HomeKit', '_matter': 'Matter', '_matterc': 'Matter', '_smb': 'File sharing (SMB)', '_afpovertcp': 'File sharing (AFP)',
+            '_ssh': 'SSH', '_sftp-ssh': 'SFTP', '_rfb': 'Screen sharing (VNC)', '_http': 'Web page', '_https': 'Web page',
+            '_companion-link': 'Apple device', '_apple-mobdev2': 'iPhone/iPad sync', '_remotepairing': 'iPhone/iPad pairing',
+            '_spotify-connect': 'Spotify Connect', '_sonos': 'Sonos', '_hue': 'Philips Hue', '_mqtt': 'MQTT', '_esphomelib': 'ESPHome',
+            '_workstation': 'Computer', '_device-info': 'Device info', '_rtsp': 'Video stream (RTSP)', '_amzn-wplay': 'Fire TV',
+            '_androidtvremote2': 'Android TV', '_adisk': 'Time Machine', '_daap': 'Music sharing', '_home-assistant': 'Home Assistant'}
+# Whose instance name is most likely the name a person gave the device.
+NAME_ORDER = ['_companion-link', '_airplay', '_raop', '_googlecast', '_ipp', '_ipps', '_printer', '_pdl-datastream', '_uscan',
+              '_smb', '_afpovertcp', '_workstation', '_device-info', '_hap', '_sonos', '_spotify-connect', '_home-assistant',
+              '_esphomelib', '_http', '_https', '_rfb', '_ssh']
+TXT_KEYS = {'fn': 'Name', 'md': 'Model', 'model': 'Model', 'am': 'Model', 'ty': 'Model', 'product': 'Product', 'usb_MFG': 'Maker',
+            'mfg': 'Maker', 'manufacturer': 'Maker', 'usb_MDL': 'Model', 'firmware': 'Firmware', 'fw': 'Firmware', 'fv': 'Firmware',
+            'version': 'Version', 'osxvers': 'macOS', 'terminalId': 'Terminal ID', 'serialNumber': 'Serial'}
+
+
+def junk(name):
+    # MAC addresses, IPs, UUIDs and long hex: not a name someone chose.
+    n = name.strip().lower()
+    return (not n or re.fullmatch(r'[0-9a-f:.\-@]+', n) is not None or re.fullmatch(r'\d+-\d+-\d+-\d+', n) is not None
+            or re.fullmatch(r'[0-9a-f-]{20,}', n) is not None or n in ('localhost', 'unknown'))
+
+
+# --- mDNS (unicast queries straight to the device, legacy-unicast replies) ---
+
+def dns_query(name, qtype):
+    q = struct.pack('>HHHHHH', 0x4f4b, 0, 1, 0, 0, 0)
+    for p in name.split('.'):
+        q += bytes([len(p)]) + p.encode()
+    return q + b'\0' + struct.pack('>HH', qtype, 0x8001)
+
+
+def dns_name(d, o):
+    out, jumped, end, hops = [], False, o, 0
+    while hops < 64:
+        hops += 1
+        l = d[o]
+        if l == 0:
+            o += 1
+            break
+        if l & 0xc0 == 0xc0:
+            if not jumped:
+                end = o + 2
+            o, jumped = ((l & 0x3f) << 8) | d[o + 1], True
+            continue
+        out.append(d[o + 1:o + 1 + l].decode('utf-8', 'replace'))
+        o += 1 + l
+    return '.'.join(out), (end if jumped else o)
+
+
+def dns_records(d):
+    recs = []
+    try:
+        qd, an, ns, ar = struct.unpack('>HHHH', d[4:12])
+        o = 12
+        for _ in range(qd):
+            _, o = dns_name(d, o)
+            o += 4
+        for _ in range(an + ns + ar):
+            n, o = dns_name(d, o)
+            t, _, _, l = struct.unpack('>HHIH', d[o:o + 10])
+            o += 10
+            if t == 12:
+                recs.append(('PTR', n, dns_name(d, o)[0]))
+            elif t == 16:
+                kv, p = {}, o
+                while p < o + l:
+                    s = d[p + 1:p + 1 + d[p]].decode('utf-8', 'replace')
+                    p += 1 + d[p]
+                    if '=' in s:
+                        k, v = s.split('=', 1)
+                        kv[k] = v
+                recs.append(('TXT', n, kv))
+            elif t == 33:
+                recs.append(('SRV', n, (struct.unpack('>H', d[o + 4:o + 6])[0], dns_name(d, o + 6)[0])))
+            o += l
+    except Exception:
+        pass
+    return recs
+
+
+def mdns_ask(ip, name):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(T)
+    recs = []
+    try:
+        s.sendto(dns_query(name, 12), (ip, 5353))
+        while True:
+            d, a = s.recvfrom(9000)
+            if a[0] == ip:   # the phone's own responder may answer too: ignore it
+                recs += dns_records(d)
+                s.settimeout(0.3)
+    except Exception:
+        pass
+    finally:
+        s.close()
+    return recs
+
+
+def mdns(ip, out):
+    types = sorted({r[2].split('.')[0] for r in mdns_ask(ip, '_services._dns-sd._udp.local')
+                    if r[0] == 'PTR' and r[2].endswith('.local')})
+    found = []
+    for t in sorted(types, key=lambda x: NAME_ORDER.index(x) if x in NAME_ORDER else 99)[:8]:
+        recs = mdns_ask(ip, '%s._tcp.local' % t) or mdns_ask(ip, '%s._udp.local' % t)
+        for r in recs:
+            if r[0] == 'PTR' and r[1].startswith(t + '.'):
+                inst = r[2]
+                txt = next((x[2] for x in recs if x[0] == 'TXT' and x[1] == inst), {})
+                port = next((x[2][0] for x in recs if x[0] == 'SRV' and x[1] == inst), None)
+                label = inst.split('.' + t + '.')[0].replace('\\032', ' ')
+                found.append({'type': t, 'instance': label, 'txt': txt, 'port': port})
+        if not any(f['type'] == t for f in found):
+            found.append({'type': t, 'instance': '', 'txt': {}, 'port': None})
+    out['mdns'] = found
+
+
+# --- NetBIOS (Windows, Samba) ---
+
+def netbios(ip, out):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(T)
+    try:
+        q = struct.pack('>HHHHHH', 0x4f4b, 0, 1, 0, 0, 0) + b'\x20' + b'CK' + b'A' * 30 + b'\0' + struct.pack('>HH', 0x21, 1)
+        s.sendto(q, (ip, 137))
+        d, _ = s.recvfrom(2000)
+        n = d[56]
+        for i in range(n):
+            e = d[57 + 18 * i:57 + 18 * i + 18]
+            if e[15] == 0 and not (e[16] & 0x80):   # workstation name, unique
+                out['netbios'] = e[:15].decode('ascii', 'replace').strip()
+                return
+    except Exception:
+        pass
+    finally:
+        s.close()
+
+
+# --- UPnP (routers, TVs, printers, cameras) ---
+
+def ssdp(ip, out):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(T)
+    try:
+        s.sendto(('M-SEARCH * HTTP/1.1\r\nHOST: %s:1900\r\nMAN: "ssdp:discover"\r\nMX: 1\r\nST: upnp:rootdevice\r\n\r\n' % ip).encode(), (ip, 1900))
+        d, _ = s.recvfrom(4000)
+        loc = re.search(rb'(?im)^location:\s*(\S+)', d)
+        if not loc:
+            return
+        url = loc.group(1).decode()
+        if not url.startswith('http://' + ip):
+            return
+        xml = urllib.request.urlopen(url, timeout=2).read(65536).decode('utf-8', 'replace')
+        def tag(t):
+            m = re.search(r'<%s>([^<]{1,120})</%s>' % (t, t), xml)
+            return m.group(1).strip() if m else ''
+        out['upnp'] = {k: v for k, v in (('name', tag('friendlyName')), ('maker', tag('manufacturer')),
+                                         ('model', (tag('modelName') + ' ' + tag('modelNumber')).strip()), ('type', tag('deviceType'))) if v}
+    except Exception:
+        pass
+    finally:
+        s.close()
+
+
+# --- Ports, web pages, certificates ---
+
+def port_open(ip, p, res):
+    s = socket.socket()
+    s.settimeout(0.8)
+    try:
+        if s.connect_ex((ip, p)) == 0:
+            res.append(p)
+    except Exception:
+        pass
+    finally:
+        s.close()
+
+
+def cert_subject(der):
+    # ssl only decodes certificates from a file.
+    with tempfile.NamedTemporaryFile('w', suffix='.pem', delete=False) as f:
+        f.write(ssl.DER_cert_to_PEM_cert(der))
+        path = f.name
+    try:
+        c = ssl._ssl._test_decode_cert(path)
+        subj = {k: v for rdn in c.get('subject', ()) for k, v in rdn}
+        return {k: v for k, v in (('cn', subj.get('commonName', '')), ('org', subj.get('organizationName', '')),
+                                  ('unit', subj.get('organizationalUnitName', ''))) if v}
+    except Exception:
+        return {}
+    finally:
+        os.unlink(path)
+
+
+def web(ip, p, out):
+    for tls in ((True, False) if p in TLS_FIRST else (False, True)):
+        try:
+            s = socket.create_connection((ip, p), 2)
+            s.settimeout(2)
+            info = {'port': p, 'tls': tls}
+            if tls:
+                ctx = ssl.create_default_context()
+                ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+                s = ctx.wrap_socket(s, server_hostname=ip)
+                info['cert'] = cert_subject(s.getpeercert(True))
+            s.sendall(('GET / HTTP/1.0\r\nHost: %s\r\nUser-Agent: OkasiKit\r\n\r\n' % ip).encode())
+            d = b''
+            try:
+                while len(d) < 32768:
+                    x = s.recv(4096)
+                    if not x:
+                        break
+                    d += x
+            except Exception:
+                pass
+            s.close()
+            if d.startswith(b'HTTP/'):
+                info['http'] = True
+                srv = re.search(rb'(?im)^server:\s*([^\r\n]{1,80})', d)
+                title = re.search(rb'(?is)<title[^>]*>\s*([^<]{1,100}?)\s*</title>', d)
+                if srv:
+                    info['server'] = srv.group(1).decode('utf-8', 'replace')
+                if title:
+                    info['title'] = re.sub(r'\s+', ' ', title.group(1).decode('utf-8', 'replace'))
+            if tls or d.startswith(b'HTTP/'):
+                out.setdefault('web', []).append(info)
+                return
+        except Exception:
+            continue
+
+
+# --- MAC vendor ---
+
+def vendor(mac):
+    b = bytes.fromhex(mac.replace(':', ''))
+    if b[0] & 2:
+        return None, True   # locally administered: a private (randomised) Wi-Fi address
+    key = mac.replace(':', '')[:6].upper().encode()
+    try:
+        with open(OUI, 'rb') as f:
+            data = f.read()
+    except Exception:
+        return None, False
+    lo, hi = 0, len(data)
+    while lo < hi:   # binary search over the sorted lines
+        mid = (lo + hi) // 2
+        s = data.rfind(b'\n', 0, mid) + 1
+        k = data[s:s + 6]
+        if k == key:
+            e = data.find(b'\n', s)
+            return data[s + 7:e if e >= 0 else len(data)].decode('utf-8', 'replace'), False
+        if k < key:
+            e = data.find(b'\n', s)
+            lo = (e + 1) if e >= 0 else hi
+        else:
+            hi = s
+    return None, False
+
+
+# --- Putting it together ---
+
+def main():
+    ip, mac = sys.argv[1], sys.argv[2].lower()
+    out = {}
+    jobs = [threading.Thread(target=f, args=(ip, out)) for f in (mdns, netbios, ssdp)]
+    ports = []
+    jobs += [threading.Thread(target=port_open, args=(ip, p, ports)) for p in PORTS]
+    for j in jobs:
+        j.start()
+    for j in jobs:
+        j.join()
+    ports.sort()
+    webjobs = [threading.Thread(target=web, args=(ip, p, out)) for p in ports
+               if p in (80, 443, 4443, 5000, 5001, 8000, 8080, 8081, 8443, 9000, 9443) or PORTS.get(p, '').startswith('Web')]
+    for j in webjobs:
+        j.start()
+    for j in webjobs:
+        j.join()
+    maker, private = vendor(mac)
+
+    svcs = out.get('mdns', [])
+    types = {s['type'] for s in svcs if s['instance'] or s['txt']}
+    txt = {}
+    for s in svcs:
+        for k, v in s['txt'].items():
+            txt.setdefault(k, v)
+    upnp, webs = out.get('upnp', {}), sorted(out.get('web', []), key=lambda w: (not w.get('http'), w['port']))
+    certs = [w['cert'] for w in webs if w.get('cert')]
+
+    # Name: what the device calls itself, most specific first.
+    name, src = '', ''
+    for cand, where in [(txt.get('fn', ''), 'Bonjour')] + \
+            [(s['instance'], 'Bonjour') for s in sorted(svcs, key=lambda s: NAME_ORDER.index(s['type']) if s['type'] in NAME_ORDER else 50)] + \
+            [(upnp.get('name', ''), 'UPnP'), (out.get('netbios', ''), 'NetBIOS')] + \
+            [(c.get('cn', ''), 'certificate') for c in certs] + [(w.get('title', ''), 'web page') for w in webs]:
+        cand = re.sub(r'\s*\[[0-9A-Fa-f:]+\]$', '', cand.split('@', 1)[-1]).strip()
+        if cand and not junk(cand):
+            name, src = cand, where
+            break
+
+    model = txt.get('md') or txt.get('model') or txt.get('am') or txt.get('ty') or txt.get('usb_MDL') or upnp.get('model', '')
+    brand = txt.get('usb_MFG') or txt.get('mfg') or upnp.get('maker') or next((c['org'] for c in certs if c.get('org')), '')
+    has = lambda *ts: any(t in types for t in ts)
+    p = set(ports)
+
+    # Kind and icon, from the strongest hint.
+    words = ' '.join([name, brand, model] + [s['type'] + ' ' + s['instance'] for s in svcs] + [' '.join(c.values()) for c in certs])
+    if re.search(r'\b(ecr|pos|kassa|kasse|cash.?register|payment|sam4s|izettle|zettle|sumup|verifone|ingenico)\b|kassa', words, re.I):
+        kind, sym = 'Cash register or payment terminal', 'creditcard.fill'
+    elif has('_ipp', '_ipps', '_printer', '_pdl-datastream') or p & {631, 9100, 515}:
+        kind, sym = 'Printer', 'printer.fill'
+    elif has('_googlecast') or p & {8008, 8009}:
+        kind, sym = 'Google Cast device', 'tv.fill'
+    elif has('_amzn-wplay', '_androidtvremote2'):
+        kind, sym = 'TV streamer', 'tv.fill'
+    elif has('_apple-mobdev2', '_remotepairing') or 62078 in p:
+        kind, sym = 'iPhone or iPad', 'ipad.and.iphone'
+    elif has('_airplay', '_raop') or 7000 in p:
+        kind, sym = 'AirPlay speaker or TV', 'hifispeaker.fill'
+    elif has('_sonos', '_spotify-connect'):
+        kind, sym = 'Speaker', 'hifispeaker.fill'
+    elif has('_hap', '_matter', '_matterc', '_hue', '_esphomelib', '_mqtt') or p & {1883, 8883, 6053}:
+        kind, sym = 'Smart-home device', 'homekit'
+    elif has('_rtsp') or 554 in p:
+        kind, sym = 'Camera', 'video.fill'
+    elif upnp.get('type', '').find('InternetGatewayDevice') >= 0:
+        kind, sym = 'Router', 'wifi.router.fill'
+    elif has('_companion-link', '_afpovertcp', '_rfb', '_workstation', '_smb', '_ssh', '_adisk') or out.get('netbios') or p & {22, 445, 548, 3389, 5900}:
+        kind, sym = ('Windows PC' if 3389 in p else 'Computer'), 'laptopcomputer'
+    elif maker and re.search(r'espressif|tuya|shelly|sonoff|itead|wemo|signify|philips lighting', maker, re.I):
+        kind, sym = 'Smart-home device', 'homekit'
+    elif maker and re.search(r'raspberry', maker, re.I):
+        kind, sym = 'Raspberry Pi', 'cpu'
+    elif webs:
+        kind, sym = 'Device with a web page' if any(w.get('http') for w in webs) else 'Network device', 'globe'
+    elif private:
+        kind, sym = 'Phone, tablet or computer', 'iphone'
+    else:
+        kind, sym = '', 'questionmark.circle'
+
+    if not name:
+        who = brand or (maker.split(',')[0] if maker else '')
+        name, src = ((who + ' ' + (kind.lower() if kind else 'device')).strip() if who else kind), 'guess'
+
+    # Details for the info sheet: label, value.
+    details = []
+    if kind:
+        details.append(['Kind', kind])
+    if brand:
+        details.append(['Maker', brand])
+    if model:
+        details.append(['Model', model])
+    if maker:
+        details.append(['Network chip' if brand and brand.lower()[:4] not in maker.lower() else 'Maker (from MAC)', maker])
+    elif private:
+        details.append(['Wi‑Fi address', 'Private (changes per network)'])
+    for k, label in TXT_KEYS.items():
+        if k in txt and label not in ('Name', 'Model', 'Maker') and txt[k] and len(txt[k]) < 60:
+            details.append([label, txt[k]])
+    names = [SERVICES.get(s['type'], s['type'].lstrip('_')) for s in svcs if s['instance'] or s['txt']]
+    if names:
+        details.append(['Services', ', '.join(dict.fromkeys(names))])
+    if ports:
+        details.append(['Open ports', ', '.join('%d %s' % (q, PORTS[q]) for q in ports)])
+    for w in webs:
+        bits = [w.get('title', ''), w.get('server', '')]
+        c = w.get('cert', {})
+        if c:
+            bits.append('certificate: ' + ' / '.join(v for v in (c.get('org'), c.get('unit'), c.get('cn')) if v))
+        bits = [b for b in bits if b]
+        if bits:
+            details.append(['Port %d' % w['port'], ' · '.join(bits)])
+    if out.get('netbios'):
+        details.append(['Windows name', out['netbios']])
+    page = next((w for w in webs if w.get('http')), None)
+    print(json.dumps({'name': name, 'nameFrom': src, 'kind': kind, 'symbol': sym, 'details': details,
+                      'url': ('%s://%s:%d/' % ('https' if page['tls'] else 'http', ip, page['port'])) if page else ''}))
+
+
+main()

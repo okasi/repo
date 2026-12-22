@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Runs Tailscale on this iPhone. Log in once with your Tailscale account and the iPhone joins your tailnet under its own name (Settings → General → About → Name), following it when you rename the phone. It keeps running in the background, also while locked.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>tailscaleEnabled</string>
+			<key>label</key>
+			<string>Tailscale</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Devices connected to this iPhone's Personal Hotspot (printers, cameras, other gadgets) become reachable from your other Tailscale devices at their own 172.20.10.x address, on any port. Approve it once in the Tailscale admin console. Works together with Share VPN with Hotspot.</string>
+			<key>label</key>
+			<string>Hotspot Network</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>tailscaleShareHotspot</string>
+			<key>label</key>
+			<string>Share Hotspot Network</string>
+		</dict>
+	</array>
+</dict>
+</plist>

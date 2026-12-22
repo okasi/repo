@@ -1,11 +1,12 @@
 # OkasiKit
 
-One rootless jailbreak package, one Settings pane:
+One rootless jailbreak package, one Settings pane. An **OkasiKit** icon on the Home Screen opens the pane directly (long-press → Remove App → Remove from Home Screen to hide it; it stays in the App Library).
 
 | Area | What it does | Based on |
 | --- | --- | --- |
 | Security | WebKit / iMessage exploit mitigation | [AntiDarkSword](https://github.com/EolnMsuk/AntiDarkSword) 5.0.1 (vendored) |
 | Personal Hotspot | Keeps the hotspot and phone awake, keeps locked iPhone/iPad clients connected, shares the phone's VPN with hotspot clients | [ios-hotspot-vpn-keepalive](https://github.com/maliv2/ios-hotspot-vpn-keepalive) (vendored) |
+| Remote Access | Runs Tailscale on the phone, logged in from the pane; devices on the hotspot become reachable from the tailnet | [Tailscale](https://github.com/tailscale/tailscale) 1.106.7 (BSD-3-Clause, built from source) |
 | Software Update | Hides the update badge on Settings, stops the OTA update daemons | — |
 | Performance | Optionally stops background diagnostics and indexing services | service list from [iOS-Performance-Tweaks](https://github.com/flylarb/iOS-Performance-Tweaks) |
 | Newer-iOS apps | Download any App Store version, report a newer iOS on those purchases, let apps that need a newer iOS install | [MuffinStore](https://github.com/mineek/MuffinStore) (vendored), idea from [appstoretroller](https://github.com/mineek/appstoretroller) |
@@ -56,7 +57,8 @@ Same behaviour as ios-hotspot-vpn-keepalive (see its README for how it works and
 - **Keep Hotspot Awake** runs `keepawake` + `hshold` (locked clients must be Wi‑Fi‑sync paired with a computer).
 - **Keep Sharing On** (on by default) runs `hsguard`, a small native daemon that watches misd's hotspot state (dynamic store key `com.apple.MobileInternetSharing`) and wifid's discovery state:
   - if sharing stops without the user turning it off (misd/wifid restart, cellular data context change, carrier check), it asks misd to start it again (`_NETRBClientSetGlobalServiceState`), pausing 5 s doubling to 60 s between attempts;
-  - while sharing runs it re-arms discovery every 20 s, and at once when discovery goes off or the last client leaves, so wifid's 90 s idle timer never hides the hotspot;
+  - while sharing runs it re-arms discovery every 20 s, and at once when discovery goes off or the last client leaves, so wifid's 90 s idle timer never hides the hotspot (also with the screen locked). If wifid takes the access point down anyway, it starts it again (`WiFiManagerClientSetMISState`);
+  - misd's service states are 1023 = on, 1022 = off (misd logs `state ON(1023)->OFF(1022)`); versions before 1.6.11 had them swapped, so the guard never re-armed discovery and could switch the hotspot off;
   - with Keep Hotspot Awake on, it also holds sleep assertions while sharing runs.
   
   Turning the hotspot off in Settings (Allow Others to Join) or Control Center is recorded by hooks in Settings and SpringBoard (`Tweaks/OKSystem/Hotspot.x`) and respected; if something else keeps switching it off right after each restart (3 times in 10 minutes) the guard leaves it off. `hsguard status` prints the current state.
@@ -64,6 +66,21 @@ Same behaviour as ios-hotspot-vpn-keepalive (see its README for how it works and
 - **SOCKS/HTTP Proxy** additionally runs `socksd` on port 1080 (only useful without VPN sharing).
 
 Logs: `/var/jb/var/log/hsguard.log`, `keepawake.log`, `hshold.log`, `pftun.log`.
+
+### Remote Access
+
+**Tailscale** runs `tailscaled` (`com.okasi.okasikit.tailscaled`), which okctl starts and supervises. Setup happens on the phone: turn it on, tap **Log In…**, and the pane opens Tailscale's login page in Safari. The page then shows the status, the phone's name and Tailscale address, and whether the hotspot network is shared.
+
+- **Name:** the phone joins the tailnet under its own name (Settings → General → About → Name), made into a DNS label (`Okasi's iPhone 8` → `okasis-iphone-8`). okctl checks every 30 s and follows renames.
+- **Share Hotspot Network** (on by default) advertises the hotspot's subnet (`bridge100`'s network, normally `172.20.10.0/28`) as a subnet route. Approve it once in the admin console (the pane links there); after that every device on the hotspot is reachable from the tailnet at its `172.20.10.x` address, on any TCP/UDP port. Linux peers need `tailscale up --accept-routes`.
+- **Devices on Hotspot** lists what's connected to the hotspot: a name, an icon for what kind of device it is, and its address. Tap one for everything that was found out about it, with Open Web Page (if it has one) and Copy Address. okctl reads the kernel's ARP table for `bridge100` (a device that left stays listed until its entry expires, about 20 minutes). The name comes from bootpd's leases (`/var/db/dhcpd_leases`, the name the device sent with its DHCP request) if there is one.
+- **Identifying devices.** Many gadgets send no name, so okctl runs `/var/jb/usr/libexec/okasikit-identify <ip> <mac>` (Python) for each new device, then again when its address changes or after 15 minutes. It asks the device itself, in parallel and within about 10 seconds: Bonjour (unicast mDNS queries for its services and TXT records), NetBIOS, SSDP/UPnP (the device description XML), a scan of common ports, and the title, `Server` header and TLS certificate of any web page. It also looks up the maker of the MAC address and notes private (randomised) addresses. From that it picks a name, a kind (printer, camera, TV, speaker, smart-home, router, computer, cash register, …) and an SF Symbol. Results are kept per MAC address in `hotspot-devices.plist` and forgotten after 30 days. The MAC maker list (`/var/jb/usr/share/okasikit/oui.txt`) is built from Wireshark's `manuf` file, which comes from the IEEE registries, by `scripts/build-oui.sh`.
+- **Userspace networking.** `tailscaled` runs with `--tun=userspace-networking`: it connects to hotspot devices with ordinary sockets from the phone (source `172.20.10.1`), so there is no utun and no kernel forwarding, and Share VPN with Hotspot keeps working (its pf rule only catches traffic leaving the hotspot subnet). Connections to the phone's own Tailscale address go to the phone's local ports, e.g. `ssh mobile@<name>`.
+- **Memory.** launchd gives `/var/jb` daemons a 6 MB memory limit, so the daemon is started through `okctl exec 200 …`, which raises its own limit and execs `tailscaled`; `GOMEMLIMIT=120MiB` keeps Go's heap well below that.
+- **The build.** Tailscale has no iOS command-line build. `scripts/build-tailscale.sh` builds the macOS one from source (CGO off), marks the Mach-O as iOS (`vtool`), points CoreFoundation and Security at their iOS paths and signs it. Because of that, the admin console lists the phone as macOS.
+- **Logs.** Uploading logs to Tailscale is off (`--no-logs-no-support`). `/var/jb/var/log/tailscaled.log` is moved to `.old` at 2 MB. okctl logs only login and state changes.
+- **Turning it off** stops the daemon; the phone stays in the tailnet as offline. **Log Out** removes it. Removing OkasiKit stops the daemon but leaves the login in `/var/jb/var/lib/tailscale`, so a reinstall reconnects.
+- `tailscale` (the CLI) is in `/var/jb/usr/local/bin`; `okctl tailscale` prints what the pane shows.
 
 ### Software Update
 
@@ -175,17 +192,18 @@ okctl containers switch com.example.app <id>|default
 okctl containers delete com.example.app <id>
 okctl clean                    # Clean Up now
 okctl battery                  # battery readings and the charge-limit state
+okctl tailscale                # Remote Access state (what the pane shows)
 ```
 
 (`/var/jb/usr/libexec/okctl`, run as root. Close the app before switching from the command line.)
 
-Keys: `hotspotKeepAwake`, `hotspotVPN`, `hotspotProxy`, `hideOTABadge`, `blockOTA`, `perfEnabled`, `perf.<launchd label>`, `storeSpoofMode` (0 off, 1 MuffinStore, 2 all), `storeSpoofVersion`, `allowNewerApps`, `spoofVersionInApps`, `containersEnabled`, `keepAliveEnabled`, `animSpeed` (1, 1.5, 2, 3), `animNoFlyIn`, `animNoJiggle`, `tvLock`, `popOutButtons`, `bannerTint`, `bannerTintStrength` (0.1–0.8), `bannerBorder`, `ccWifiOff`, `ccBluetoothOff`, `chargeLimitEnabled`, `chargeLimit` (50–100), `chargeNoPause`, `wirelessCurrent` (0 full, or 230 / 460 / 720 mA), `magsafeAnimation` (0 off, 1 wireless, 2 all chargers), `chargeSound`, `cleanAppCaches`, `cleanLogs`, `cleanAptCache`, `cleanTmp`. Kept apps are the `keepAliveApps` array.
+Keys: `hotspotKeepAwake`, `hotspotVPN`, `hotspotProxy`, `tailscaleEnabled`, `tailscaleShareHotspot`, `hideOTABadge`, `blockOTA`, `perfEnabled`, `perf.<launchd label>`, `storeSpoofMode` (0 off, 1 MuffinStore, 2 all), `storeSpoofVersion`, `allowNewerApps`, `spoofVersionInApps`, `containersEnabled`, `keepAliveEnabled`, `animSpeed` (1, 1.5, 2, 3), `animNoFlyIn`, `animNoJiggle`, `tvLock`, `popOutButtons`, `bannerTint`, `bannerTintStrength` (0.1–0.8), `bannerBorder`, `ccWifiOff`, `ccBluetoothOff`, `chargeLimitEnabled`, `chargeLimit` (50–100), `chargeNoPause`, `wirelessCurrent` (0 full, or 230 / 460 / 720 mA), `magsafeAnimation` (0 off, 1 wireless, 2 all chargers), `chargeSound`, `cleanAppCaches`, `cleanLogs`, `cleanAptCache`, `cleanTmp`. Kept apps are the `keepAliveApps` array.
 
 Settings are stored in `/var/jb/var/mobile/Library/OkasiKit/settings.plist`, written synchronously by the pane and `okctl set`, which every component reads. cfprefsd's own copy is only used to migrate older installs: it is flushed late, and Dopamine keeps it in a different place for different processes.
 
 ## Building
 
-macOS with Xcode, [Theos](https://theos.dev) (with `sdks/iPhoneOS16.5.sdk`), and `brew install ldid dpkg make xz`.
+macOS with Xcode, [Theos](https://theos.dev) (with `sdks/iPhoneOS16.5.sdk`), and `brew install ldid dpkg make xz go`.
 
 ```
 THEOS=~/theos scripts/build.sh
@@ -193,7 +211,7 @@ THEOS=~/theos scripts/build.sh
 
 This builds the vendored AntiDarkSword with its own build system, builds OkasiKit, merges both into `packages/com.okasi.okasikit_<version>_iphoneos-arm64.deb`, copies it to `docs/debs/` and regenerates the repo index (`docs/Packages*`, `docs/Release`). `docs/` is served by GitHub Pages as the Sileo repo.
 
-`scripts/fetch-deps.sh` downloads the XNU headers pftun needs (APSL, not committed).
+`scripts/fetch-deps.sh` downloads the XNU headers pftun needs (APSL, not committed). `scripts/build-tailscale.sh` clones Tailscale at a pinned tag into `.deps/` and builds `tailscaled` into `.build/tailscale/` (cached per version). `scripts/build-oui.sh` builds the MAC maker list into `.build/oui.txt`; it fetches Wireshark's `manuf` at most once a week, as Wireshark asks.
 
 ### Layout
 
@@ -204,18 +222,21 @@ Tweaks/OKSystem/        SpringBoard (Containers menu, badge), Settings (badge), 
                         Themes.x: Anemone-compatible icon themes
 Tweaks/OKContainers/    containermanagerd hook (container redirect)
 Tweaks/OKApp/           in-app: animation speed (all apps), container HOME, version reporting (opt-in)
-Tools/okctl/            root daemon: hotspot daemons, system services, containers, charge limit, clean up
+Tools/okctl/            root daemon: hotspot daemons, Tailscale, system services, containers, charge limit, clean up
+Tools/tailscale/        entitlements for the tailscaled build (scripts/build-tailscale.sh)
+Tools/launcher/         the OkasiKit Home Screen icon: opens prefs:root=OkasiKit (openSensitiveURL) whenever it comes to the front
+Tools/identify/         okasikit-identify: works out what a hotspot device is (Remote Access)
 Tools/hotspot/          builds pftun and misctl from the vendored sources
 Prefs/                  Settings pane: OKRootListController (list + status), OKHeroView (header), one plist per page
 vendor/AntiDarkSword/   upstream 6fe6a2c (GPL-3.0), unmodified
 vendor/hotspot-vpn-keepalive/  upstream f8283b9 (MIT); pftun-vpnid patched for iOS 16's networkextension.plist layout
 vendor/MuffinStore/     upstream 0f980c3 (GPL-3.0); bundle id and Makefile changed
-scripts/render-icons.c  renders the pane and repo icons from Shared/OKLogo.h
+scripts/render-icons.c  renders the pane, repo and app icons from Shared/OKLogo.h (size s<px> = square app icon)
 docs/                   Sileo/Cydia repo (GitHub Pages)
 ```
 
 ## License
 
-GPL-3.0 (see `LICENSE`), because it includes AntiDarkSword and MuffinStore. Vendored code keeps its own license file: ios-hotspot-vpn-keepalive is MIT. appstoretroller and iOS-Performance-Tweaks have no license, so no code from them is included; OkasiKit reimplements the same ideas.
+GPL-3.0 (see `LICENSE`), because it includes AntiDarkSword and MuffinStore. Vendored code keeps its own license file: ios-hotspot-vpn-keepalive is MIT. The bundled `tailscaled` is built unmodified from Tailscale's source (BSD-3-Clause). appstoretroller and iOS-Performance-Tweaks have no license, so no code from them is included; OkasiKit reimplements the same ideas.
 
 Use on your own devices. The hotspot, installd and containermanagerd parts use private APIs and can break with any iOS update.

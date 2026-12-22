@@ -1,25 +1,27 @@
 /* hsguard: keeps Personal Hotspot sharing on for as long as the user wants it on.
  *
  *   hsguard status      print misd's and wifid's view of the hotspot and the recorded intent
- *   hsguard set <n>     ask misd for service state n (1022 on, 1023 off)
+ *   hsguard set <n>     ask misd for service state n (1023 on, 1022 off)
  *   hsguard run         the guard loop (launchd daemon com.okasi.okasikit.hsguard)
  *
  * misd publishes the hotspot in the dynamic store key com.apple.MobileInternetSharing
- * (State 1022 = sharing runs, Hosts.Current = clients). The guard:
+ * (State 1023 = sharing on, 1022 = off, Hosts.Current = clients; misd itself logs
+ * "set state: state ON(1023)->OFF(1022)", measured on iOS 16.7). The guard:
  *
  *  - Learns that the user wants sharing whenever it starts running (whoever started it).
  *    The user turning it off in Settings or Control Center is recorded by OkasiKit's
  *    hooks there (notify state com.okasi.okasikit/hotspot-intent: 1 on, 2 off), and an
- *    off by the user in misd's own UState (1023) counts too.
+ *    off by the user in misd's own UState (1022) counts too.
  *  - Sharing is wanted but stopped (misd/wifid restarted, the cellular data context
  *    dropped, a carrier check failed, ...): ask misd to start it again
- *    (_NETRBClientSetGlobalServiceState 1022), pausing 5 s doubling to 60 s between
+ *    (_NETRBClientSetGlobalServiceState 1023), pausing 5 s doubling to 60 s between
  *    attempts so a phone without cellular data is not hammered. If something keeps
- *    switching it off (state 1023, not a failure) right after each restart, 3 times
+ *    switching it off (state 1022, not a failure) right after each restart, 3 times
  *    within 10 minutes, the guard takes that as the user's choice and stops.
  *  - While sharing runs: wifid stops beaconing ("discoverable") 90 s after the last
- *    client leaves, after which nobody can rejoin. Discovery is re-armed every 20 s,
- *    at once when it goes off and at once when the last client leaves. Turning the
+ *    client leaves, after which nobody can rejoin, and takes the access point down
+ *    90 s after that. Discovery is re-armed every 20 s, at once when it goes off, when
+ *    the last client leaves and when the access point goes down (which is restarted). Turning the
  *    hotspot off in Control Center (it only stops discovery) is respected:
  *    notify state com.okasi.okasikit/hotspot-cc-off = 1.
  *  - With HSGUARD_AWAKE=1 ("Keep Hotspot Awake") the phone is kept from idle sleep while
@@ -52,8 +54,10 @@ typedef uint32_t IOPMAssertionID;
 extern int IOPMAssertionCreateWithName(CFStringRef type, uint32_t level, CFStringRef name, IOPMAssertionID *aid);
 extern int IOPMAssertionRelease(IOPMAssertionID aid);
 
-#define ST_ON 1022
-#define ST_OFF 1023
+/* Not the other way round: with these swapped the guard never re-armed discovery while
+ * sharing was on, and its "restart" request switched the hotspot off. */
+#define ST_ON 1023
+#define ST_OFF 1022
 #define REARM_EVERY 20.0
 #define TICK 3.0
 #define FIGHT_WINDOW 120.0   /* turned off again this soon after a restart = a "fight" */
@@ -159,9 +163,13 @@ static void startSharing(void) {
 	else if (gWifi) wifiSetMIS(gWifi, 1);
 }
 
-static void rearmDiscovery(void) {
+static void rearmDiscovery(bool apDown) {
 	if (gSim) { say("SIM: re-arm discovery"); return; }
-	if (gWifi) wifiSetDisc(gWifi, 1);
+	if (!gWifi) return;
+	/* With nobody connected wifid also takes the access point down (mis=0) 90 s after
+	 * discovery ends; discovery alone doesn't bring it back. */
+	if (apDown) wifiSetMIS(gWifi, 1);
+	wifiSetDisc(gWifi, 1);
 }
 
 /* --- guard --- */
@@ -224,7 +232,7 @@ static void check(const char *why) {
 
 	int intent = (int)notifyGet(INTENT_KEY);
 	if (!running && wasRunning && intent == INTENT_ON) {
-		// Only an explicit off (1023) right after a restart counts; failures (1020 etc.) are always retried.
+		// Only an explicit off (ST_OFF) right after a restart counts; failures (1020 etc.) are always retried.
 		if (h.state == ST_OFF && t - gRestartedAt < FIGHT_WINDOW && fight(t)) {
 			say("sharing keeps being turned off right after each restart: leaving it off");
 			setIntent(INTENT_OFF, "repeatedly turned off");
@@ -250,9 +258,10 @@ static void check(const char *why) {
 	if (running && !ccOff) {
 		bool lastLeft = gLast.hosts > 0 && h.hosts == 0;
 		bool wentOff = h.disc == 0 && gLast.disc != 0;
-		if (wentOff || lastLeft || t >= gNextRearm) {   /* still off: retried every REARM_EVERY */
-			if (wentOff || lastLeft) say("re-arming discovery (%s)", wentOff ? "it went off" : "the last client left");
-			rearmDiscovery();
+		bool apWentDown = h.mis == 0 && gLast.mis != 0;
+		if (wentOff || lastLeft || apWentDown || t >= gNextRearm) {   /* still off: retried every REARM_EVERY */
+			if (wentOff || lastLeft || apWentDown) say("re-arming discovery (%s)", apWentDown ? "the access point went down" : wentOff ? "it went off" : "the last client left");
+			rearmDiscovery(h.mis == 0);
 			gNextRearm = t + REARM_EVERY;
 		}
 	}
@@ -283,7 +292,7 @@ int main(int argc, char **argv) {
 		printf("set %s -> %d\n", argv[2], r);
 		return r ? 0 : 1;
 	}
-	if (argc != 2 || strcmp(argv[1], "run")) { fprintf(stderr, "usage: hsguard status | set <1022|1023> | run\n"); return 1; }
+	if (argc != 2 || strcmp(argv[1], "run")) { fprintf(stderr, "usage: hsguard status | set <1023 on|1022 off> | run\n"); return 1; }
 
 	say("start (misd client %s, wifi client %s%s)", gNetrb ? "ok" : "MISSING", gWifi ? "ok" : "MISSING", gSim ? ", SIMULATION" : "");
 	SCDynamicStoreContext ctx = { 0 };

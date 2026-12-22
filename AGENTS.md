@@ -29,6 +29,9 @@ https://okasi.github.io/repo/, so **pushing to `main` publishes a release to use
 | `Tools/okctl/main.m` | root daemon + CLI | applies settings: launchd services, hotspot daemons, containers, battery/charging, clean up |
 | `Tools/okctl/entitlements.plist` | | add entitlements here when okctl calls a new private API |
 | `Tools/hotspot/` | | builds pftun/misctl/hsguard from vendored sources |
+| `Tools/launcher/` | Home Screen | `OkasiKit.app`: opens `prefs:root=OkasiKit`; registered by `uicache` in postinst, unregistered in prerm |
+| `Tools/identify/` | okctl (python3) | `okasikit-identify`: probes one hotspot device and prints JSON (name, kind, SF Symbol, details) |
+| `Tools/tailscale/` | | entitlements for `tailscaled`, which `scripts/build-tailscale.sh` builds from Tailscale's source (Remote Access) |
 | `Prefs/` | Settings | `OKRootListController.m` (root list, status rows, feature greying), one `Resources/<Page>.plist` per page |
 | `layout/` | | LaunchDaemon plist, PreferenceLoader entry, DEBIAN scripts |
 | `vendor/` | | upstream code; keep changes minimal and note them in README "Layout" |
@@ -48,8 +51,8 @@ export THEOS=$HOME/theos PATH=/opt/homebrew/opt/make/libexec/gnubin:$PATH
   make -C Tools/okctl -s ARCHS="arm64 arm64e" TARGET=iphone:clang:16.5:15.0 THEOS_PACKAGE_SCHEME=rootless
   ```
 
-- Requires GNU make (Homebrew `make`, put first in `PATH`), ldid, dpkg and xz.
-- `scripts/fetch-deps.sh` downloads XNU headers into `.deps/` (not committed).
+- Requires GNU make (Homebrew `make`, put first in `PATH`), ldid, dpkg, xz and Go (for `tailscaled`).
+- `scripts/fetch-deps.sh` downloads XNU headers into `.deps/` (not committed). `scripts/build-tailscale.sh` builds `tailscaled` into `.build/tailscale/`, cached per Tailscale version; bump `VER` there to update it. `scripts/build-oui.sh` builds `.build/oui.txt` (MAC maker list) from Wireshark's `manuf`, fetched at most weekly.
 - There are no unit tests. Verification happens on a device (see below).
 
 ## Code rules

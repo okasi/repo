@@ -33,14 +33,16 @@ static inline void OKLogoAddSparkle(CGMutablePathRef p, CGFloat x, CGFloat y, CG
 }
 
 // Draws the logo into the square (0, 0, s, s). `tile` draws the rounded
-// gradient background; without it only the white glyph is drawn.
-static inline void OKLogoDraw(CGContextRef ctx, CGFloat s, bool tile) {
+// gradient background; without it only the white glyph is drawn. `square`
+// leaves the tile's corners unrounded, for app icons that iOS masks itself.
+static inline void OKLogoDrawShape(CGContextRef ctx, CGFloat s, bool tile, bool square) {
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
     CGContextSaveGState(ctx);
 
     if (tile) {
         // iOS-style corner radius (≈22.4 %), continuous enough at icon sizes.
-        CGPathRef bg = CGPathCreateWithRoundedRect(CGRectMake(0, 0, s, s), s * 0.2237, s * 0.2237, NULL);
+        CGFloat r = square ? 0 : s * 0.2237;
+        CGPathRef bg = CGPathCreateWithRoundedRect(CGRectMake(0, 0, s, s), r, r, NULL);
         CGContextAddPath(ctx, bg);
         CGContextClip(ctx);
         CGPathRelease(bg);
@@ -88,3 +90,5 @@ static inline void OKLogoDraw(CGContextRef ctx, CGFloat s, bool tile) {
     CGContextRestoreGState(ctx);
     CGColorSpaceRelease(cs);
 }
+
+static inline void OKLogoDraw(CGContextRef ctx, CGFloat s, bool tile) { OKLogoDrawShape(ctx, s, tile, false); }

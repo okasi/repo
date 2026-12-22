@@ -1,6 +1,7 @@
 #import <objc/message.h>
 // Settings → OkasiKit: the hero header, one row per area of the kit (each
 // with its own page), and AntiDarkSword's pane folded in as "Security".
+#import <Preferences/PSTableCell.h>
 #import "OKUI.h"
 #import "OKHeroView.h"
 #import "../Shared/OKContainersState.h"
@@ -27,6 +28,8 @@ static NSDictionary<NSString *, OKSection *> *OKSections(void) {
             @"security": [OKSection title:@"Security" subtitle:@"Exploit protection" symbol:@"shield.lefthalf.filled" color:0xFF6B6B color2:0xE5243B plist:nil blurb:nil],
             @"hotspot": [OKSection title:@"Personal Hotspot" subtitle:@"Keep awake · VPN sharing" symbol:@"personalhotspot" color:0x5EE584 color2:0x26B045 plist:@"Hotspot"
                                    blurb:@"Keep the hotspot alive, keep locked clients connected, and share your VPN with everything on it."],
+            @"remote": [OKSection title:@"Remote Access" subtitle:@"Tailscale · hotspot devices" symbol:@"globe" color:0x7C9CFF color2:0x3F51E0 plist:@"RemoteAccess"
+                                  blurb:@"Reach this iPhone, and every device on its hotspot, from anywhere through your Tailscale account."],
             @"update": [OKSection title:@"Software Update" subtitle:@"Badge · OTA blocking" symbol:@"gearshape.2.fill" color:0xA9A9B3 color2:0x6E6E78 plist:@"Update"
                                   blurb:@"No red badge, no surprise downloads. Stay on the firmware your jailbreak needs."],
             @"appstore": [OKSection title:@"App Store" subtitle:@"Any version · newer-iOS apps" symbol:@"arrow.down.app.fill" color:0x52B6FF color2:0x1570F0 plist:@"AppStore"
@@ -60,7 +63,7 @@ static NSDictionary<NSString *, OKSection *> *OKSections(void) {
 
 // Root rows, grouped like Settings: protection & network, apps, look & feel, system, more.
 static NSArray<NSArray<NSString *> *> *OKSectionGroups(void) {
-    return @[ @[ @"security", @"hotspot", @"update" ],
+    return @[ @[ @"security", @"hotspot", @"remote", @"update" ],
               @[ @"appstore", @"containers", @"keeprunning" ],
               @[ @"animations", @"themes", @"lockscreen", @"notifications", @"controlcenter" ],
               @[ @"battery", @"performance", @"cleanup" ],
@@ -154,6 +157,11 @@ static NSString *OKBytes(unsigned long long b) {
         BOOL a = OKBool(p, @"hotspotKeepAwake"), v = OKBool(p, @"hotspotVPN");
         return a && v ? @"On" : a ? @"Awake" : v ? @"VPN" : @"Off";
     }
+    if ([sid isEqual:@"remote"]) {
+        if (!OKBool(p, @"tailscaleEnabled")) return @"Off";
+        NSString *st = [NSDictionary dictionaryWithContentsOfFile:OK_TAILSCALE_PATH][@"state"];
+        return [st isEqual:@"Running"] ? @"Connected" : [st isEqual:@"NeedsLogin"] ? @"Log In" : @"On";
+    }
     if ([sid isEqual:@"update"]) return OKBool(p, @"blockOTA") ? @"Blocked" : OKBool(p, @"hideOTABadge") ? @"Badge Hidden" : @"Off";
     if ([sid isEqual:@"appstore"]) {
         NSInteger m = OKInt(p, @"storeSpoofMode");
@@ -235,6 +243,7 @@ static NSString *OKBytes(unsigned long long b) {
     NSArray *defs = @[
         @[ @"Hotspot", @"personalhotspot", @"hotspotKeepAwake", @"hotspot" ],
         @[ @"VPN Share", @"lock.shield.fill", @"hotspotVPN", @"hotspot" ],
+        @[ @"Remote", @"globe", @"tailscaleEnabled", @"remote" ],
         @[ @"OTA Blocked", @"nosign", @"blockOTA", @"update" ],
         @[ @"Newer Apps", @"arrow.down.app.fill", @"allowNewerApps", @"appstore" ],
         @[ @"Containers", @"square.stack.3d.up.fill", @"containersEnabled", @"containers" ],
@@ -346,9 +355,24 @@ static UISlider *OKFindSlider(UIView *v) {
 // The limit moves in steps of 5 (the slider's 10 segments over 50–100%).
 static long OKLimitStep(float v) { return MIN(100, MAX(50, lroundf(v / 5) * 5)); }
 
+// Hotspot devices: name on top, address and kind below, so a long name doesn't hide the address.
+@interface OKDeviceCell : PSTableCell
+@end
+@implementation OKDeviceCell
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)rid specifier:(PSSpecifier *)spec {
+    return [super initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:rid specifier:spec];
+}
+- (void)refreshCellContentsWithSpecifier:(PSSpecifier *)spec {
+    [super refreshCellContentsWithSpecifier:spec];
+    self.detailTextLabel.text = [spec propertyForKey:@"okSubtitle"];
+    self.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+}
+@end
+
 @implementation OKSectionController {
     OKSectionHeader *_header;
     CGFloat _headerWidth;
+    int _tsToken;   // Remote Access: okctl's state-changed notification
     __weak UISlider *_limitSlider;   // Battery's Stop At slider
 }
 
@@ -356,15 +380,27 @@ static long OKLimitStep(float v) { return MIN(100, MAX(50, lroundf(v / 5) * 5));
 
 - (NSArray *)specifiers {
     if (_specifiers) return _specifiers;
+    // Settings can ask before it has handed over this page's specifier (when
+    // opening it from a link, for one). Don't keep an empty page: setSpecifier:
+    // builds it once the section is known.
+    if (!self.section) return @[];
     NSMutableArray *specs = [[self loadSpecifiersFromPlistName:self.section.plist target:self] mutableCopy] ?: [NSMutableArray array];
+    self.title = self.section.title;   // loading the plist sets its file name ("KeepRunning") as the title
     NSString *plist = self.section.plist;
     if ([plist isEqual:@"Containers"]) [specs addObjectsFromArray:[self containerRows]];
     if ([plist isEqual:@"KeepRunning"]) [specs addObjectsFromArray:[self keepRows]];
     if ([plist isEqual:@"Themes"]) [specs addObjectsFromArray:[self themeRows]];
     if ([plist isEqual:@"Battery"]) [specs addObjectsFromArray:[self batteryRows]];
     if ([plist isEqual:@"CleanUp"]) [specs addObjectsFromArray:[self cleanRows]];
+    if ([plist isEqual:@"RemoteAccess"]) {
+        // Status and Log In right under the Tailscale switch.
+        NSUInteger i = [specs indexOfObjectPassingTest:^BOOL(PSSpecifier *s, NSUInteger idx, BOOL *stop) { return [[s propertyForKey:@"key"] isEqual:@"tailscaleEnabled"]; }];
+        NSArray *rows = [self tailscaleRows];
+        if (i != NSNotFound) [specs insertObjects:rows atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(i + 1, rows.count)]];
+        [specs addObjectsFromArray:[self hotspotDeviceRows]];
+    }
     // Controls that only matter while their master switch is on.
-    NSDictionary *deps = @{ @"chargeLimit": @"chargeLimitEnabled", @"bannerTintStrength": @"bannerTint", @"bannerBorder": @"bannerTint" };
+    NSDictionary *deps = @{ @"tailscaleShareHotspot": @"tailscaleEnabled", @"chargeLimit": @"chargeLimitEnabled", @"bannerTintStrength": @"bannerTint", @"bannerBorder": @"bannerTint" };
     NSDictionary *prefs = OKReadPrefs();
     for (PSSpecifier *s in specs) {
         NSString *master = deps[[s propertyForKey:@"key"] ?: @""];
@@ -533,6 +569,7 @@ static UIImage *OKRowIcon(UIImage *src, UIColor *fill, NSString *symbol) {
     if ([PSListController instancesRespondToSelector:_cmd]) [super tableView:tv willDisplayCell:cell forRowAtIndexPath:ip];
     NSString *t = [[self specifierAtIndexPath:ip] propertyForKey:@"okTheme"];
     if (t) OKSetChecked(cell, [t isEqual:OKActiveTheme()]);
+    if ([[self specifierAtIndexPath:ip] propertyForKey:@"okDevice"]) { cell.selectionStyle = UITableViewCellSelectionStyleDefault; cell.userInteractionEnabled = YES; }
     // Stop At slider: report every move so its value row follows the finger.
     if ([[[self specifierAtIndexPath:ip] propertyForKey:@"key"] isEqual:@"chargeLimit"]) {
         UISlider *sl = OKFindSlider(cell);
@@ -571,7 +608,20 @@ static UIImage *OKRowIcon(UIImage *src, UIColor *fill, NSString *symbol) {
     }
 }
 
+// Hotspot device rows are value cells, which Settings doesn't make tappable.
+- (BOOL)tableView:(UITableView *)tv shouldHighlightRowAtIndexPath:(NSIndexPath *)ip {
+    if ([[self specifierAtIndexPath:ip] propertyForKey:@"okDevice"]) return YES;
+    if ([PSListController instancesRespondToSelector:_cmd]) return [super tableView:tv shouldHighlightRowAtIndexPath:ip];
+    return YES;
+}
+
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    NSDictionary *dev = [[self specifierAtIndexPath:ip] propertyForKey:@"okDevice"];
+    if (dev) {
+        [tv deselectRowAtIndexPath:ip animated:YES];
+        [self showDevice:dev from:[tv cellForRowAtIndexPath:ip]];
+        return;
+    }
     NSString *t = [[self specifierAtIndexPath:ip] propertyForKey:@"okTheme"];
     if (!t) { [super tableView:tv didSelectRowAtIndexPath:ip]; return; }
     [tv deselectRowAtIndexPath:ip animated:YES];
@@ -593,6 +643,149 @@ static UIImage *OKRowIcon(UIImage *src, UIColor *fill, NSString *symbol) {
               [self valueRow:@"Charging Power" value:[b[@"charging"] boolValue] ? [NSString stringWithFormat:@"%.1f W into battery", [b[@"batteryWatts"] doubleValue]] : @"—"],
               [self valueRow:@"Temperature" value:[NSString stringWithFormat:@"%.1f °C", [b[@"temperature"] doubleValue]]],
               [self valueRow:@"Charge Cycles" value:[b[@"cycles"] description]] ];
+}
+
+#pragma mark Remote Access
+
+static NSString *OKTSStateText(NSString *st) {
+    NSDictionary *m = @{ @"Running": @"Connected", @"NeedsLogin": @"Not Logged In", @"NeedsMachineAuth": @"Waiting for Approval",
+                         @"Starting": @"Connecting…", @"Stopped": @"Stopped", @"NoState": @"Starting…" };
+    return m[st ?: @""] ?: @"Starting…";
+}
+
+- (PSSpecifier *)buttonRow:(NSString *)title action:(SEL)action {
+    PSSpecifier *b = [PSSpecifier preferenceSpecifierNamed:title target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
+    b.buttonAction = action;
+    return b;
+}
+
+// Remote Access page: what okctl last read from tailscaled.
+- (NSArray *)tailscaleRows {
+    if (!OKBool(OKReadPrefs(), @"tailscaleEnabled")) return @[];
+    NSDictionary *t = [NSDictionary dictionaryWithContentsOfFile:OK_TAILSCALE_PATH] ?: @{};
+    NSMutableArray *rows = [NSMutableArray array];
+    [rows addObject:[self valueRow:@"Status" value:OKTSStateText(t[@"state"])]];
+    if ([t[@"loggedIn"] boolValue]) {
+        [rows addObject:[self valueRow:@"Name" value:[t[@"name"] length] ? t[@"name"] : @"—"]];
+        [rows addObject:[self valueRow:@"Address" value:[t[@"ip"] length] ? t[@"ip"] : @"—"]];
+        [rows addObject:[self buttonRow:@"Log Out" action:@selector(tsLogout)]];
+        if ([t[@"subnet"] length]) {
+            // Its own group, so the approval steps can sit right under the button.
+            BOOL shared = [t[@"subnetApproved"] boolValue];
+            PSSpecifier *g = [PSSpecifier groupSpecifierWithName:nil];
+            NSString *name = [t[@"name"] length] ? t[@"name"] : @"this iPhone";
+            [g setProperty:shared ? [NSString stringWithFormat:@"Devices on the hotspot are reachable from your tailnet at their %@ address.", t[@"subnet"]]
+                                  : [NSString stringWithFormat:@"Tap Approve in Admin Console. In Safari, tap ⋯ next to %@, then Edit route settings…. In “Edit subnet routes of %@”, turn on %@ and tap Save. This page shows Shared within half a minute.",
+                                     name, name, t[@"subnet"]] forKey:@"footerText"];
+            [rows addObject:g];
+            [rows addObject:[self valueRow:@"Hotspot Network" value:shared ? @"Shared" : @"Needs Approval"]];
+            if (!shared) [rows addObject:[self buttonRow:@"Approve in Admin Console" action:@selector(tsAdmin)]];
+        }
+    } else if ([t[@"state"] isEqual:@"NeedsLogin"] || [t[@"state"] isEqual:@"NoState"]) {
+        [rows addObject:[self buttonRow:@"Log In…" action:@selector(tsLogin)]];
+    }
+    return rows;
+}
+
+// The devices on this iPhone's hotspot, with the address to use from the tailnet.
+- (NSArray *)hotspotDeviceRows {
+    if (!OKBool(OKReadPrefs(), @"tailscaleEnabled")) return @[];
+    NSDictionary *t = [NSDictionary dictionaryWithContentsOfFile:OK_TAILSCALE_PATH] ?: @{};
+    NSArray *clients = [t[@"clients"] isKindOfClass:NSArray.class] ? t[@"clients"] : @[];
+    PSSpecifier *g = [PSSpecifier groupSpecifierWithName:@"Devices on Hotspot"];
+    NSString *foot = ![t[@"hotspotOn"] boolValue] ? @"Personal Hotspot is off."
+                   : !clients.count ? @"No devices connected."
+                   : [t[@"subnetApproved"] boolValue] ? @"Reach these from your other Tailscale devices at the address shown. Tap one for details. Names are worked out from what each device tells the network, so some are guesses. A device that just left stays listed for up to 20 minutes."
+                   : @"Tap one for details. They're reachable from your other Tailscale devices once the hotspot network is shared.";
+    [g setProperty:foot forKey:@"footerText"];
+    NSMutableArray *rows = [NSMutableArray arrayWithObject:g];
+    for (NSDictionary *c in clients) {
+        NSDictionary *info = [c[@"info"] isKindOfClass:NSDictionary.class] ? c[@"info"] : @{};
+        // The name the device asked for its address with comes first, then what okctl worked out.
+        NSString *name = [c[@"name"] length] ? c[@"name"] : [info[@"name"] length] ? info[@"name"]
+                       : [c[@"identifying"] boolValue] ? @"Identifying…" : @"Unknown Device";
+        PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:name target:self set:nil get:nil detail:nil cell:PSStaticTextCell edit:nil];
+        [s setProperty:OKDeviceCell.class forKey:@"cellClass"];
+        [s setProperty:[info[@"kind"] length] ? [NSString stringWithFormat:@"%@ · %@", c[@"ip"], info[@"kind"]] : c[@"ip"] forKey:@"okSubtitle"];
+        [s setProperty:c forKey:@"okDevice"];
+        [s setProperty:OKRowIcon(nil, UIColor.systemBlueColor, [info[@"symbol"] length] ? info[@"symbol"] : @"questionmark.circle") forKey:@"iconImage"];
+        [rows addObject:s];
+    }
+    return rows;
+}
+
+// What's known about one hotspot device, with its address to copy and its web page to open.
+- (void)showDevice:(NSDictionary *)c from:(UIView *)cell {
+    NSDictionary *info = [c[@"info"] isKindOfClass:NSDictionary.class] ? c[@"info"] : @{};
+    NSString *title = [c[@"name"] length] ? c[@"name"] : [info[@"name"] length] ? info[@"name"] : @"Unknown Device";
+    NSMutableArray *lines = [NSMutableArray arrayWithObject:[NSString stringWithFormat:@"Address: %@", c[@"ip"]]];
+    for (NSArray *d in [info[@"details"] isKindOfClass:NSArray.class] ? info[@"details"] : @[])
+        if (d.count == 2) [lines addObject:[NSString stringWithFormat:@"%@: %@", d[0], d[1]]];
+    [lines addObject:[NSString stringWithFormat:@"MAC: %@", c[@"mac"]]];
+    if ([c[@"name"] length]) [lines addObject:@"Name: the one it gave when joining the hotspot"];
+    else if ([info[@"nameFrom"] length]) [lines addObject:[info[@"nameFrom"] isEqual:@"guess"] ? @"Name: a guess from the details above"
+                                                          : [NSString stringWithFormat:@"Name: from %@%@", [@[@"certificate", @"web page"] containsObject:info[@"nameFrom"]] ? @"its " : @"", info[@"nameFrom"]]];
+    if (!info.count) [lines addObject:[c[@"identifying"] boolValue] ? @"Still finding out what this is…" : @"It didn't answer any of the questions OkasiKit asks."];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:[lines componentsJoinedByString:@"\n"] preferredStyle:UIAlertControllerStyleActionSheet];
+    if ([info[@"url"] length]) {
+        NSString *url = info[@"url"];
+        [a addAction:[UIAlertAction actionWithTitle:@"Open Web Page" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+            [[UIApplication sharedApplication] openURL:[NSURL URLWithString:url] options:@{} completionHandler:nil];
+        }]];
+    }
+    [a addAction:[UIAlertAction actionWithTitle:@"Copy Address" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { UIPasteboard.generalPasteboard.string = c[@"ip"]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
+    a.popoverPresentationController.sourceView = cell ?: self.view;
+    a.popoverPresentationController.sourceRect = cell ? cell.bounds : CGRectZero;
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)tsAdmin {
+    [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"https://login.tailscale.com/admin/machines"] options:@{} completionHandler:nil];
+}
+
+// Ask okctl for a login link and open it in Safari; the page updates once
+// the login completes.
+- (void)tsLogin {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Getting Login Link…" message:@"\n" preferredStyle:UIAlertControllerStyleAlert];
+    UIActivityIndicatorView *spin = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    spin.translatesAutoresizingMaskIntoConstraints = NO;
+    [spin startAnimating];
+    [a.view addSubview:spin];
+    [NSLayoutConstraint activateConstraints:@[ [spin.centerXAnchor constraintEqualToAnchor:a.view.centerXAnchor],
+                                               [spin.bottomAnchor constraintEqualToAnchor:a.view.bottomAnchor constant:-20] ]];
+    __weak typeof(self) weakSelf = self;
+    __block int tries = 0;
+    __block void (^poll)(void);
+    void (^check)(void) = ^{
+        NSDictionary *t = [NSDictionary dictionaryWithContentsOfFile:OK_TAILSCALE_PATH];
+        NSString *url = t[@"authURL"];
+        if (url.length || [t[@"loggedIn"] boolValue] || ++tries > 25) {
+            poll = nil;
+            [a dismissViewControllerAnimated:YES completion:^{
+                if (url.length) { [[UIApplication sharedApplication] openURL:[NSURL URLWithString:url] options:@{} completionHandler:nil]; return; }
+                if ([t[@"loggedIn"] boolValue]) { [weakSelf reloadSpecifiers]; return; }
+                UIAlertController *r = [UIAlertController alertControllerWithTitle:@"No Login Link" message:@"Tailscale didn't answer. Check that the iPhone is online, then try again." preferredStyle:UIAlertControllerStyleAlert];
+                [r addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+                [weakSelf presentViewController:r animated:YES completion:nil];
+            }];
+            return;
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), poll);
+    };
+    poll = check;
+    [self presentViewController:a animated:YES completion:^{
+        notify_post(OK_NOTIFY_TS_LOGIN);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), poll);
+    }];
+}
+
+- (void)tsLogout {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Log Out of Tailscale?" message:@"This iPhone and its hotspot devices won't be reachable until you log in again."
+                                                         preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Log Out" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) { notify_post(OK_NOTIFY_TS_LOGOUT); }]];
+    [self presentViewController:a animated:YES completion:nil];
 }
 
 - (NSArray *)cleanRows {
@@ -650,6 +843,7 @@ static UIImage *OKRowIcon(UIImage *src, UIColor *fill, NSString *symbol) {
     // saved once, on release (okLimitReleased:).
     if ([key isEqual:@"chargeLimit"] && _limitSlider.isTracking) { [self okShowLimit:OKLimitStep([value floatValue])]; return; }
     [super setPreferenceValue:value specifier:specifier];
+    if ([key isEqual:@"tailscaleEnabled"]) [self reloadSpecifiers];
     if ([key isEqual:@"perfEnabled"] || [key isEqual:@"chargeLimitEnabled"] || [key isEqual:@"bannerTint"] || [key isEqual:@"themingEnabled"]) [self reloadSpecifiers];
     if ([key isEqual:@"chargeLimit"]) {
         // Sliders report every step while dragging: keep whole numbers and
@@ -669,6 +863,15 @@ static UIImage *OKRowIcon(UIImage *src, UIColor *fill, NSString *symbol) {
     self.title = self.section.title;
 }
 
+- (void)setSpecifier:(PSSpecifier *)specifier {
+    [super setSpecifier:specifier];
+    if (!self.isViewLoaded || !self.section) return;
+    self.title = self.section.title;
+    _header = nil;
+    [self refreshHeader];
+    [self reloadSpecifiers];
+}
+
 - (void)refreshHeader {
     UITableView *t = OKTable(self);
     if (!t || !self.section) return;
@@ -682,6 +885,26 @@ static UIImage *OKRowIcon(UIImage *src, UIColor *fill, NSString *symbol) {
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self refreshHeader];
+    if (self.section && !_specifiers.count) [self reloadSpecifiers];
+    if ([self.section.plist isEqual:@"RemoteAccess"] && !_tsToken) {
+        // Coming back from Safari after logging in, or approving the route: follow okctl's updates.
+        __weak typeof(self) weakSelf = self;
+        notify_register_dispatch(OK_NOTIFY_TS_CHANGED, &_tsToken, dispatch_get_main_queue(), ^(int t) { [weakSelf reloadSpecifiers]; });
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(tsRefresh) name:UIApplicationWillEnterForegroundNotification object:nil];
+        [self tsRefresh];
+        [self reloadSpecifiers];
+    }
+}
+
+- (void)tsRefresh { notify_post(OK_NOTIFY_TS_REFRESH); }
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    if (_tsToken) {
+        notify_cancel(_tsToken);
+        _tsToken = 0;
+        [[NSNotificationCenter defaultCenter] removeObserver:self name:UIApplicationWillEnterForegroundNotification object:nil];
+    }
 }
 
 - (void)viewDidLayoutSubviews {

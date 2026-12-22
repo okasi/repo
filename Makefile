@@ -8,7 +8,7 @@ export TARGET ARCHS THEOS_PACKAGE_SCHEME
 
 include $(THEOS)/makefiles/common.mk
 
-SUBPROJECTS = Tweaks/OKSystem Tweaks/OKContainers Tweaks/OKApp Prefs Tools/okctl Tools/hotspot vendor/MuffinStore
+SUBPROJECTS = Tweaks/OKSystem Tweaks/OKContainers Tweaks/OKApp Prefs Tools/okctl Tools/hotspot Tools/launcher vendor/MuffinStore
 include $(THEOS_MAKE_PATH)/aggregate.mk
 
 HS := vendor/hotspot-vpn-keepalive/phone
@@ -18,10 +18,17 @@ JB := $(THEOS_STAGING_DIR)
 
 before-all::
 	$(ECHO_NOTHING)bash scripts/fetch-deps.sh$(ECHO_END)
+	$(ECHO_NOTHING)bash scripts/build-tailscale.sh$(ECHO_END)
+	$(ECHO_NOTHING)bash scripts/build-oui.sh$(ECHO_END)
 
 internal-stage::
 	$(ECHO_NOTHING)mkdir -p $(JB)/usr/local/bin$(ECHO_END)
 	$(ECHO_NOTHING)for f in hotspot keepawake socksd hshold; do install -m 755 $(HS)/$$f.py $(JB)/usr/local/bin/$$f.py; done$(ECHO_END)
 	$(ECHO_NOTHING)install -m 755 $(HS)/pftun/pftun-vpnid $(JB)/usr/local/bin/pftun-vpnid$(ECHO_END)
+	$(ECHO_NOTHING)install -m 755 .build/tailscale/tailscaled $(JB)/usr/local/bin/tailscaled$(ECHO_END)
+	$(ECHO_NOTHING)ln -sf tailscaled $(JB)/usr/local/bin/tailscale$(ECHO_END)
+	$(ECHO_NOTHING)install -d $(JB)/usr/libexec $(JB)/usr/share/okasikit$(ECHO_END)
+	$(ECHO_NOTHING)install -m 755 Tools/identify/okasikit-identify $(JB)/usr/libexec/okasikit-identify$(ECHO_END)
+	$(ECHO_NOTHING)install -m 644 .build/oui.txt $(JB)/usr/share/okasikit/oui.txt$(ECHO_END)
 	$(ECHO_NOTHING)if [ -d $(ADS_STAGE) ]; then rsync -a $(ADS_STAGE)/var/jb/ $(JB)/ \
 		&& rm -f $(JB)/Library/PreferenceLoader/Preferences/AntiDarkSword.plist; else echo "AntiDarkSword stage missing: run scripts/build.sh" >&2; exit 1; fi$(ECHO_END)

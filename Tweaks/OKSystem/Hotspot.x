@@ -19,6 +19,9 @@
 
 #define HS_INTENT "com.okasi.okasikit/hotspot-intent"
 #define HS_CC_OFF "com.okasi.okasikit/hotspot-cc-off"
+// misd service states: misd logs "state ON(1023)->OFF(1022)" (iOS 16.7).
+#define HS_MIS_ON 1023
+#define HS_MIS_OFF 1022
 
 // Tokens stay registered: notifyd drops a name's state when nobody holds it. SpringBoard
 // registers both at launch, so the states outlive a restart of the guard daemon.
@@ -58,7 +61,7 @@ static void HSUserChose(BOOL on) {
     %orig;
 }
 - (void)_setGlobalServiceState:(int)state {
-    if (state == 1022 || state == 1023) HSUserChose(state == 1022);
+    if (state == HS_MIS_ON || state == HS_MIS_OFF) HSUserChose(state == HS_MIS_ON);
     %orig;
 }
 %end
@@ -73,7 +76,7 @@ static void HSUserChose(BOOL on) {
 %end
 %hook MISManager
 - (void)setState:(int)state {
-    if (state == 1022 || state == 1023) HSUserChose(state == 1022);
+    if (state == HS_MIS_ON || state == HS_MIS_OFF) HSUserChose(state == HS_MIS_ON);
     %orig;
 }
 %end

@@ -29,6 +29,12 @@
 #define OK_FEATURES_PATH        @"/var/jb/var/mobile/Library/OkasiKit/features.plist"
 #define OK_CLEAN_PATH           @"/var/jb/var/mobile/Library/OkasiKit/clean.plist"
 #define OK_SETTINGS_PATH        @"/var/jb/var/mobile/Library/OkasiKit/settings.plist"
+// Remote Access: okctl writes Tailscale's state here for the pane.
+#define OK_TAILSCALE_PATH       @"/var/jb/var/mobile/Library/OkasiKit/tailscale.plist"
+#define OK_NOTIFY_TS_REFRESH    "com.okasi.okasikit/tailscale-refresh"
+#define OK_NOTIFY_TS_LOGIN      "com.okasi.okasikit/tailscale-login"
+#define OK_NOTIFY_TS_LOGOUT     "com.okasi.okasikit/tailscale-logout"
+#define OK_NOTIFY_TS_CHANGED    "com.okasi.okasikit/tailscale-changed"
 
 // Defaults for every key. Anything not listed defaults to NO / nil.
 static inline NSDictionary *OKDefaults(void) {
@@ -36,6 +42,8 @@ static inline NSDictionary *OKDefaults(void) {
         @"hotspotKeepAwake": @YES,
         @"hotspotVPN": @YES,
         @"hotspotProxy": @NO,
+        @"tailscaleEnabled": @NO,       // Remote Access through Tailscale
+        @"tailscaleShareHotspot": @YES, // offer the hotspot's network to the tailnet
         @"hideOTABadge": @YES,
         @"blockOTA": @YES,
         @"perfEnabled": @NO,
