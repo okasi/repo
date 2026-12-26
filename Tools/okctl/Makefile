@@ -1,7 +1,7 @@
 include $(THEOS)/makefiles/common.mk
 
 TOOL_NAME = okctl
-okctl_FILES = main.m
+okctl_FILES = main.m compat.m
 okctl_CFLAGS = -fobjc-arc -I../../.deps/xnu   # net/route.h (scripts/fetch-deps.sh)
 okctl_FRAMEWORKS = Foundation MobileCoreServices IOKit SystemConfiguration
 okctl_PRIVATE_FRAMEWORKS = MobileContainerManager

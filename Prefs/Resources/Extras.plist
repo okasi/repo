@@ -36,6 +36,50 @@
 			<key>label</key>
 			<string>Add PoomSmart’s Repo</string>
 		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Fixes for bugs Apple fixed only in iOS 27 and the newest iOS 18 and iPadOS 17 updates, so iOS 16 still has them. They apply to apps opened after you change a switch. Brotli is the compression Safari and apps use for web pages. The certificate check stops a network attacker from posing as a site. The backup fix stops backups opening iMessage attachments as databases.</string>
+			<key>label</key>
+			<string>Security Fixes</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>patchBrotli</string>
+			<key>label</key>
+			<string>Fix Brotli Decoding</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>patchCertChain</string>
+			<key>label</key>
+			<string>Fix TLS Certificate Check</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>patchBackup</string>
+			<key>label</key>
+			<string>Fix Backup Processing</string>
+		</dict>
 	</array>
 	<key>title</key>
 	<string>Extras</string>

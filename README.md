@@ -1,6 +1,10 @@
-# OkasiKit
+<p align="center"><img src="docs/wordmark.png" width="420" alt="&gt;okasi_kit"></p>
 
-One rootless jailbreak package, one Settings pane. An **OkasiKit** icon on the Home Screen opens the pane directly (long-press → Remove App → Remove from Home Screen to hide it; it stays in the App Library).
+**OkasiKit** is one rootless jailbreak package with one Settings pane: AntiDarkSword, Personal Hotspot keep-alive and VPN sharing, Tailscale, newer-iOS App Store apps, per-app containers, icon themes, battery control and more. iOS 15–18, Dopamine and palera1n, `arm64` and `arm64e`, GPL-3.0.
+
+[Install](#install) · [Compatibility](#compatibility) · [Features in detail](#features-in-detail) · [`okctl`](#okctl) · [Building](#building)
+
+An **OkasiKit** icon on the Home Screen opens the pane directly (long-press → Remove App → Remove from Home Screen to hide it; it stays in the App Library).
 
 | Area | What it does | Based on |
 | --- | --- | --- |
@@ -9,16 +13,17 @@ One rootless jailbreak package, one Settings pane. An **OkasiKit** icon on the H
 | Remote Access | Runs Tailscale on the phone, logged in from the pane; devices on the hotspot become reachable from the tailnet | [Tailscale](https://github.com/tailscale/tailscale) 1.106.7 (BSD-3-Clause, built from source) |
 | Software Update | Hides the update badge on Settings, stops the OTA update daemons | — |
 | Performance | Optionally stops background diagnostics and indexing services | service list from [iOS-Performance-Tweaks](https://github.com/flylarb/iOS-Performance-Tweaks) |
-| Newer-iOS apps | Download any App Store version, report a newer iOS on those purchases, let apps that need a newer iOS install | [MuffinStore](https://github.com/mineek/MuffinStore) (vendored), idea from [appstoretroller](https://github.com/mineek/appstoretroller) |
+| Newer-iOS apps | Download any App Store version, report a newer iOS on those purchases, let apps that need a newer iOS install and start (iOS 16) | [MuffinStore](https://github.com/mineek/MuffinStore) (vendored), idea from [appstoretroller](https://github.com/mineek/appstoretroller) |
 | Containers | Several separate copies of an app's data, switched from its icon menu | inspired by Crane (independent implementation) |
 | Keep Running | Chosen apps never suspend, even with the phone locked | own implementation of the idea behind Immortalizer |
 | Animations | Faster SpringBoard and in-app animations, skip the unlock icon fly-in, calm editing jiggle, old-TV lock animation, iOS 26-style button pop-outs | own implementations of the ideas behind Speedster, TVLock and PopOutButtons |
 | Themes | Anemone / SnowBoard icon themes (IconBundles) on the Home Screen, dock, folders, App Library and app switcher, applied live; one theme at a time | own Anemone-compatible engine (Anemone itself is closed source and rootful-only) |
 | Notifications | Banners and Lock Screen notifications tinted with their app's icon colour | own implementation of the idea behind Velvet |
-| Lock Screen | Skip the Lock Screen: waking goes straight to the Home Screen (passcode still required when set) | own implementation |
+| Lock Screen | The iOS 6 Lock Screen with slide to unlock, or skip the Lock Screen: waking goes straight to the Home Screen (passcode still required when set) | own implementation |
 | Control Center | Wi-Fi / Bluetooth buttons turn the radio fully off instead of "until tomorrow" | own implementation of the idea behind RealCC |
 | Battery | Pause charging at a chosen level; never let iOS pause charging (wired or Qi); MagSafe charging ring on any charger; turn off the charging chime | own implementations of the ideas behind ChargeLimiter and MagSafe Enabler |
 | Clean Up | Clear app caches, crash logs, downloaded packages and old temporary files | own implementation of the idea behind iCleaner |
+| Security Fixes | Fixes for iOS bugs Apple hasn't patched for this iOS: Brotli decoding in every app, TLS certificate check, backups opening iMessage attachments | [Brotli](https://github.com/google/brotli) 1.2.1 (MIT, vendored); the last two follow the ideas of iCrazeiOS's BoringSSLCertFix and MobileBackupFix |
 | Recommended | Links to Solid Glass and PoomSmart's SFSymbols in Sileo (they can't be bundled) | — |
 
 ### Compatibility
@@ -44,7 +49,7 @@ https://okasi.github.io/repo/
 
 and install **OkasiKit**. It replaces a standalone AntiDarkSword install automatically. If you set up ios-hotspot-vpn-keepalive by hand before, OkasiKit takes over its daemons (`com.mali.*` are removed, `com.okasi.okasikit.*` replace them).
 
-Everything is in one pane, **Settings → OkasiKit**: a header showing what's on, then a page per area (Security is AntiDarkSword's own pane, shown inside OkasiKit). Pages can be opened directly with `prefs:root=OkasiKit&path=<page>`, where the page is `security`, `hotspot`, `update`, `appstore`, `containers`, `keeprunning`, `animations`, `themes`, `lockscreen`, `notifications`, `controlcenter`, `battery`, `performance`, `cleanup` or `extras`.
+Everything is in one pane, **Settings → OkasiKit**: a header showing what's on, then a page per area (Security is AntiDarkSword's own pane, shown inside OkasiKit). Pages can be opened directly with `prefs:root=OkasiKit&path=<page>`, where the page is `security`, `hotspot`, `remote`, `update`, `appstore`, `containers`, `keeprunning`, `animations`, `themes`, `lockscreen`, `notifications`, `controlcenter`, `battery`, `performance`, `cleanup` or `extras`.
 
 ![OkasiKit settings](docs/screenshots/root.jpg) ![OkasiKit sections](docs/screenshots/list.jpg)
 
@@ -94,11 +99,14 @@ Logs: `/var/jb/var/log/hsguard.log`, `keepawake.log`, `hshold.log`, `pftun.log`.
 ### Newer-iOS apps
 
 1. Open **MuffinStore** (also linked from the pane), paste an App Store link and pick a version.
-2. With **Spoof iOS Version For: MuffinStore Downloads** (default), the purchase tells Apple this phone runs the iOS version you set (default 18.7), so Apple offers builds that need that iOS. *All App Store Purchases* applies it to every App Store purchase and update, which can update your existing apps to builds that don't run here.
+2. With **Spoof iOS Version For: MuffinStore Downloads** (default), the purchase tells Apple this phone runs the iOS version you set (default 27.2), so Apple offers builds that need that iOS. *All App Store Purchases* applies it to every App Store purchase and update, which can update your existing apps to builds that don't run here.
 3. **Allow Newer-iOS Apps** makes installd accept apps whose `MinimumOSVersion` is newer than this iOS.
-4. **Report Newer iOS Inside Those Apps** (off by default) makes `UIDevice.systemVersion` / `NSProcessInfo` report the app's minimum version, for apps that refuse to start on an older iOS. Swift `#available` is not spoofed, so the app doesn't call APIs that don't exist.
+4. **Add Missing iOS Features** (iOS 16 only, on by default) lets such an app start when it needs iOS 17 and 18 features OkasiKit provides. iOS normally stops the app at launch because system functions it was built with are missing. OkasiKit starts it paused with `OKCompat16.dylib`, points the missing functions at that library in the running app's memory, and lets it continue. The app on disk isn't changed. Its background refresh, widgets and other extensions are handled the same way; iOS can't start those paused, so `okctl` pauses them in the first milliseconds. If it is ever too late, that start fails as it would without OkasiKit, and iOS tries again.
+5. **Report Newer iOS Inside Those Apps** (on by default) makes `UIDevice.systemVersion` / `NSProcessInfo` report the app's minimum version, for apps that refuse to start on an older iOS. Swift `#available` also answers yes up to that version when **Add Missing iOS Features** runs the app, since OkasiKit then provides what those versions added.
 
-An app built for iOS 18 often uses APIs that iOS 16 doesn't have and then crashes on launch. That can't be fixed generally: installing works, running depends on the app.
+Web pages inside those apps get the same help: JavaScript that iOS 16's WebKit lacks (such as `RegExp.escape` and `Promise.withResolvers`), and menus that open from a CSS container show where they should.
+
+`okctl compat` lists the installed apps and extensions that need a newer iOS and whether OkasiKit covers what they're missing (`-v` names each missing function). This applies to every installed app, widget and extension whose minimum iOS is newer than the phone's, however iOS starts it; there is no list of apps. How well an app then runs depends on what it uses. The library covers what BankID, Gemini, YouTube, Claude, ChatGPT, Grok, Brave, Edge, LinkedIn, Duolingo, Avanza and the iOS 18 versions of Netflix and Copilot need to start, with their own frameworks and their Home Screen widgets. Control Center widgets and the like exist only from iOS 18 on and don't load. Calendar and Reminders access is refused in apps that only ask for it the iOS 17 way. SwiftData is new and little tested. StoreKit's ready-made shop views, vectorized charts and most of what's new in iOS 26 aren't there yet. App Store builds that need iOS 26 can't start at all: their copy protection is in a form iOS 16 can't read, so pick a version made for iOS 18 in MuffinStore. Apps that need more still close, at launch or when they reach the part that needs it. Graphics code (Metal shaders) built for a newer iOS is rewritten in memory into the form iOS 16 reads. SwiftUI color shaders are drawn; layer and distortion shaders leave the view as it is. Some replacements are approximate: animation completion is timed from the animation's duration, zoom transitions are ordinary ones, and flashing scroll indicators do nothing.
 
 ### Containers
 
@@ -153,6 +161,8 @@ Not themed yet: Spotlight and notification banner icons, `UIImages/` (status bar
 
 ### Lock Screen
 
+**iOS 6 Lock Screen** (off by default) brings back the glossy clock bar at the top and "slide to unlock" at the bottom, over your own wallpaper; notifications and the music player show between them. Slide the knob all the way to unlock, with iOS 6's unlock sound (`Resources/unlock.caf`, from Spring; it follows Settings → Sounds → Lock Sound and the silent switch). With a passcode set, and Touch ID or Face ID not yet recognised, sliding asks for the passcode, so it's never a way around it; pressing Home works as before. Tap the camera to open Camera, or drag it up: the whole Lock Screen lifts with your finger, and falls back if you let go early. The screen doesn't dim or sleep while a finger holds the knob or the camera. While it's on, iOS's own clock, Lock Screen widgets, padlock, torch and camera buttons, page dots and "Press home to open" are hidden. It switches on and off without a respring. The bars are drawn in code (`ClassicLockView.m`), sized like iOS 6's and scaled to the screen width; the layout and slider behaviour follow [Spring](https://getspring.dev/)'s iOS 6 replica. `ClassicLock.x` adds them to the Lock Screen's main page, which iOS already hides for the passcode and charging screens. Hooks checked against iOS 16.7.16's own frameworks, and the slider in the Simulator. On an iPhone 8 (iOS 16.7.15) the bars, sliding, the camera button and staying awake are checked; the sound isn't.
+
 With **Skip Lock Screen** on, pressing the side or Home button goes straight to the Home Screen (or the app that was open) instead of stopping at the Lock Screen. It only skips while iOS counts the phone as unlocked: with no passcode, or within the "Require Passcode" grace period. When a passcode is needed, the Lock Screen and Touch ID / passcode work as usual.
 
 ### Control Center
@@ -171,9 +181,21 @@ With **Wi-Fi Turns Fully Off** / **Bluetooth Turns Fully Off**, tapping a lit Wi
 
 **Charging Sound** off skips SpringBoard's `-[SBUIController playChargingChimeIfAppropriate]`, so plugging in is silent; the screen still wakes. Accessory chimes (MagSafe cases and the like) are separate and unchanged.
 
+**Low Power When Idle** (off by default) turns Low Power Mode on after 5 minutes without input while the screen is on, or 30 seconds after the phone locks, and off again on the next touch, button press or unlock. SpringBoard does it with no hooks: an `AWAttentionAwarenessClient` (the AttentionAwareness service behind auto-lock) with a 300 s attention-lost timeout for touches, buttons, keyboard, pointer, game controllers and Touch ID, `com.apple.springboard.lockstate` for locking, and `_PMLowPowerMode` (source `OkasiKit`) to switch. It only turns off what it turned on: if Low Power Mode is already on, by hand or from iOS's 20% prompt, it's left alone, and if it's turned off by hand (or by iOS at 80% on the charger) it stays off until the next idle period. Which state is OkasiKit's is kept in `/var/jb/var/mobile/Library/OkasiKit/lowpower.plist` across resprings; switching the option off or removing OkasiKit turns it back off.
+
 ### Clean Up
 
 **Clean Now** removes, as selected: app and extension `Library/Caches` and `tmp` contents, crash logs, downloaded `.deb` files in apt's cache, and system temporary files older than an hour. Anything modified in the last 10 minutes is skipped. Run from the pane or with `okctl clean`.
+
+### Security Fixes
+
+Apple fixed these in iOS 27.2.1 / 27.3.1 and in the newest iOS 18 and iPadOS 17 updates, but not in iOS 16.7.16, the last iOS 16 update. Each has its own switch on the **Recommended** page (all on by default). They take effect in apps opened after you change a switch. The tweak checks what it hooks before hooking it, so another iOS version turns a fix off instead of breaking an app.
+
+- **Fix Brotli Decoding** (CVE-2026-111497, reported as exploited): a crafted Brotli response, which web servers use to compress pages, corrupts an app's memory. Every app that uses Foundation decodes Brotli with Google's fixed decoder (1.2.1, built into `OKPatches.dylib`) instead of iOS's: `compression_decode_buffer` and the `compression_stream_*` calls that Safari, apps, system services and CFNetwork use, and the App Store's own copy in JetEngine. Apps that bundle their own Brotli are not covered.
+- **Fix TLS Certificate Check** (CVE-2026-114015): when a server's certificates are handed to Security, one it can't read was skipped, so a network attacker could sign the handshake with their own key while a legitimate certificate was judged. A chain with any unreadable certificate is now refused, as Apple's fix does.
+- **Fix Backup Processing** (CVE-2026-145459, reported as exploited): `backupd` and `BackupAgent2` no longer open files in iMessage attachment folders as SQLite databases. Apple's own advisory for iOS 18.7.13 doesn't list this bug, so iOS 16 may not be affected; the change doesn't hurt either way.
+
+Not covered: the other 780 or so CVEs Apple fixed since then, which sit in WebKit, the kernel, drivers and closed system code with no public fix to port. `notes/cve-audit/` lists them all and says what each needs; the CoreGraphics bug CVE-2026-86950 (reported as exploited) has no public analysis or backport. `scripts/check-brotli.sh` compares the Brotli decoder with Apple's own on a Mac.
 
 ### iOS version differences
 
@@ -191,13 +213,14 @@ okctl containers new com.example.app "Work"
 okctl containers switch com.example.app <id>|default
 okctl containers delete com.example.app <id>
 okctl clean                    # Clean Up now
+okctl compat [-v]              # installed apps that need a newer iOS, and what OkasiKit covers
 okctl battery                  # battery readings and the charge-limit state
 okctl tailscale                # Remote Access state (what the pane shows)
 ```
 
 (`/var/jb/usr/libexec/okctl`, run as root. Close the app before switching from the command line.)
 
-Keys: `hotspotKeepAwake`, `hotspotVPN`, `hotspotProxy`, `tailscaleEnabled`, `tailscaleShareHotspot`, `hideOTABadge`, `blockOTA`, `perfEnabled`, `perf.<launchd label>`, `storeSpoofMode` (0 off, 1 MuffinStore, 2 all), `storeSpoofVersion`, `allowNewerApps`, `spoofVersionInApps`, `containersEnabled`, `keepAliveEnabled`, `animSpeed` (1, 1.5, 2, 3), `animNoFlyIn`, `animNoJiggle`, `tvLock`, `popOutButtons`, `bannerTint`, `bannerTintStrength` (0.1–0.8), `bannerBorder`, `ccWifiOff`, `ccBluetoothOff`, `chargeLimitEnabled`, `chargeLimit` (50–100), `chargeNoPause`, `wirelessCurrent` (0 full, or 230 / 460 / 720 mA), `magsafeAnimation` (0 off, 1 wireless, 2 all chargers), `chargeSound`, `cleanAppCaches`, `cleanLogs`, `cleanAptCache`, `cleanTmp`. Kept apps are the `keepAliveApps` array.
+Keys: `hotspotKeepAwake`, `hotspotVPN`, `hotspotProxy`, `tailscaleEnabled`, `tailscaleShareHotspot`, `hideOTABadge`, `blockOTA`, `perfEnabled`, `perf.<launchd label>`, `storeSpoofMode` (0 off, 1 MuffinStore, 2 all), `storeSpoofVersion`, `allowNewerApps`, `compatMissingAPIs`, `spoofVersionInApps`, `containersEnabled`, `patchBrotli`, `patchCertChain`, `patchBackup`, `keepAliveEnabled`, `animSpeed` (1, 1.5, 2, 2.5), `animInApps`, `animNoFlyIn`, `animNoJiggle`, `tvLock`, `popOutButtons`, `themingEnabled`, `bannerTint`, `bannerTintStrength` (0.1–0.8), `bannerBorder`, `ccWifiOff`, `ccBluetoothOff`, `classicLock`, `skipLockScreen`, `chargeLimitEnabled`, `chargeLimit` (50–100), `chargeNoPause`, `wirelessCurrent` (0 full, or 230 / 460 / 720 mA), `magsafeAnimation` (0 off, 1 wireless, 2 all chargers), `chargeSound`, `autoLowPower`, `cleanAppCaches`, `cleanLogs`, `cleanAptCache`, `cleanTmp`. Kept apps are the `keepAliveApps` array, and the enabled icon theme is the `themes` array (names, highest priority first).
 
 Settings are stored in `/var/jb/var/mobile/Library/OkasiKit/settings.plist`, written synchronously by the pane and `okctl set`, which every component reads. cfprefsd's own copy is only used to migrate older installs: it is flushed late, and Dopamine keeps it in a different place for different processes.
 
@@ -216,23 +239,30 @@ This builds the vendored AntiDarkSword with its own build system, builds OkasiKi
 ### Layout
 
 ```
-Shared/                 settings + container state helpers used by every component; OKHook.h guards hooks; OKLogo.h draws the logo
-Tweaks/OKSystem/        SpringBoard (Containers menu, badge), Settings (badge), appstored (version spoof), installd (min-OS bypass);
+Shared/                 settings + container state helpers used by every component; OKHook.h guards hooks; OKLogo.h draws the logo; OKCompat.h is shared by the newer-iOS app support
+Tweaks/OKSystem/        SpringBoard (Containers menu, badge), Settings (badge), appstored and itunesstored (version spoof), installd (min-OS bypass);
                         Extras.x: animations, TV lock, pop-outs, Keep Running, notification tint, Control Center, Lock Screen
                         Themes.x: Anemone-compatible icon themes
+                        ClassicLock.x: iOS 6 Lock Screen (ClassicLockView.m draws it)
 Tweaks/OKContainers/    containermanagerd hook (container redirect)
-Tweaks/OKApp/           in-app: animation speed (all apps), container HOME, version reporting (opt-in)
-Tools/okctl/            root daemon: hotspot daemons, Tailscale, system services, containers, charge limit, clean up
+Tweaks/OKApp/           in-app: animation speed (all apps), container HOME, version reporting
+Tweaks/OKExtensions/    extensionkitservice, pkd, dasd: widgets, extensions and background refresh of newer-iOS apps
+Tweaks/OKPatches/       every app: fixed Brotli decoding, TLS certificate check, backup fix; check.c compares the decoder with Apple's (scripts/check-brotli.sh)
+Tools/okctl/            root daemon: hotspot daemons, Tailscale, system services, containers, charge limit, clean up;
+                        compat.m starts newer-iOS apps with OKCompat16.dylib
+Tools/compat/           builds OKCompat16.dylib: iOS 17/18 API for iOS 16 (syms.txt lists what it exports; build.py checks every symbol is implemented)
 Tools/tailscale/        entitlements for the tailscaled build (scripts/build-tailscale.sh)
 Tools/launcher/         the OkasiKit Home Screen icon: opens prefs:root=OkasiKit (openSensitiveURL) whenever it comes to the front
 Tools/identify/         okasikit-identify: works out what a hotspot device is (Remote Access)
-Tools/hotspot/          builds pftun and misctl from the vendored sources
-Prefs/                  Settings pane: OKRootListController (list + status), OKHeroView (header), one plist per page
+Tools/hotspot/          builds pftun, misctl and hsguard from the vendored sources
+Prefs/                  Settings pane: OKRootListController (list + status), OKHeroView (header with the terminal wordmark), one plist per page
 vendor/AntiDarkSword/   upstream 6fe6a2c (GPL-3.0), unmodified
+vendor/brotli/          upstream v1.2.1 (MIT): the decoder only (c/common, c/dec, c/include), unmodified
 vendor/hotspot-vpn-keepalive/  upstream f8283b9 (MIT); pftun-vpnid patched for iOS 16's networkextension.plist layout
 vendor/MuffinStore/     upstream 0f980c3 (GPL-3.0); bundle id and Makefile changed
 scripts/render-icons.c  renders the pane, repo and app icons from Shared/OKLogo.h (size s<px> = square app icon)
-docs/                   Sileo/Cydia repo (GitHub Pages)
+docs/                   Sileo/Cydia repo (GitHub Pages); wordmark.png is the Sileo depiction header
+notes/                  how-tos that aren't part of the package (e.g. auto re-signing Dopamine)
 ```
 
 ## License

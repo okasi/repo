@@ -48,10 +48,14 @@ static inline NSDictionary *OKDefaults(void) {
         @"blockOTA": @YES,
         @"perfEnabled": @NO,
         @"storeSpoofMode": @1,          // 0 off, 1 MuffinStore downloads, 2 all purchases
-        @"storeSpoofVersion": @"18.7",
+        @"storeSpoofVersion": @"27.2",
         @"allowNewerApps": @YES,
-        @"spoofVersionInApps": @NO,
+        @"spoofVersionInApps": @YES,
+        @"compatMissingAPIs": @YES,     // add the iOS 17 API newer apps need (iOS 16)
         @"containersEnabled": @YES,
+        @"patchBrotli": @YES,           // fixed Brotli decoding in every app (CVE-2026-111497)
+        @"patchCertChain": @YES,        // refuse TLS chains with a certificate Security can't read (CVE-2026-114015)
+        @"patchBackup": @YES,           // backups don't open iMessage attachments as databases (CVE-2026-145459)
         // Look & feel (SpringBoard)
         @"animSpeed": @1.0,             // 1, 1.5, 2, 2.5 (OK_MAX_SPEED)
         @"animInApps": @YES,
@@ -76,6 +80,8 @@ static inline NSDictionary *OKDefaults(void) {
         @"wirelessCurrent": @0,         // wireless charging current held on average, mA (0 full speed)
         @"magsafeAnimation": @2,        // MagSafe charging ring: 0 off, 1 wireless (Qi) only, 2 every charger
         @"skipLockScreen": @NO,         // wake straight to the Home Screen
+        @"classicLock": @NO,            // the iOS 6 Lock Screen, with slide to unlock
+        @"autoLowPower": @NO,           // Low Power Mode after 5 min idle / 30 s locked, off when used again
         @"cleanAppCaches": @YES,
         @"cleanLogs": @YES,
         @"cleanAptCache": @YES,

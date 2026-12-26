@@ -1,5 +1,5 @@
 // The header at the top of Settings → OkasiKit: an aurora card with the logo,
-// name, version and a live row of what's switched on.
+// terminal-style name, version and a live row of what's switched on.
 #import "OKHeroView.h"
 #import "OKUI.h"
 
@@ -18,6 +18,8 @@ static UIFont *OKRounded(CGFloat size, UIFontWeight weight) {
     NSArray<CAGradientLayer *> *_glows;
     UIImageView *_logo;
     UIView *_logoGlow;
+    UIView *_wordmark;   // black terminal pill: ">okasi_kit" plus a blinking cursor
+    UIView *_cursor;
     UILabel *_title, *_tagline, *_version;
     UIView *_chipBox;
 }
@@ -56,7 +58,7 @@ static UIFont *OKRounded(CGFloat size, UIFontWeight weight) {
     _glows = glows;
 
     _logoGlow = [UIView new];
-    _logoGlow.layer.shadowColor = OKHex(0xFF5C8F).CGColor;
+    _logoGlow.layer.shadowColor = OKHex(0x4ADE80).CGColor;
     _logoGlow.layer.shadowOpacity = 0.75;
     _logoGlow.layer.shadowRadius = 22;
     _logoGlow.layer.shadowOffset = CGSizeMake(0, 6);
@@ -65,12 +67,26 @@ static UIFont *OKRounded(CGFloat size, UIFontWeight weight) {
     _logo = [[UIImageView alloc] initWithImage:OKLogoImage(84)];
     [_logoGlow addSubview:_logo];
 
+    _wordmark = [UIView new];
+    _wordmark.backgroundColor = UIColor.blackColor;
+    _wordmark.layer.cornerRadius = 12;
+    if (@available(iOS 13.0, *)) _wordmark.layer.cornerCurve = kCACornerCurveContinuous;
+    _wordmark.layer.borderWidth = 1;
+    _wordmark.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.12].CGColor;
+    [_card addSubview:_wordmark];
+
     _title = [UILabel new];
-    _title.text = @"OkasiKit";
-    _title.font = OKRounded(34, UIFontWeightHeavy);
-    _title.textColor = UIColor.whiteColor;
+    _title.text = @">okasi_kit";
+    _title.font = [UIFont monospacedSystemFontOfSize:24 weight:UIFontWeightBold];
+    _title.textColor = OKHex(0x4ADE80);
     _title.textAlignment = NSTextAlignmentCenter;
-    [_card addSubview:_title];
+    _title.accessibilityLabel = @"OkasiKit";
+    [_wordmark addSubview:_title];
+
+    _cursor = [UIView new];
+    _cursor.backgroundColor = OKHex(0x4ADE80);
+    _cursor.isAccessibilityElement = NO;
+    [_wordmark addSubview:_cursor];
 
     _tagline = [UILabel new];
     _tagline.text = @"Your whole toolkit, one switch away.";
@@ -180,7 +196,13 @@ static UIFont *OKRounded(CGFloat size, UIFontWeight weight) {
     _logoGlow.frame = CGRectMake((cw - 84) / 2, y, 84, 84);
     _logo.frame = _logoGlow.bounds;
     y += 84 + 16;
-    _title.frame = CGRectMake(12, y, cw - 24, 40);
+    // Pill sized to the text plus a block cursor; the cursor is a view so it can blink.
+    [_title sizeToFit];
+    CGFloat tw = _title.bounds.size.width, th = _title.bounds.size.height, cur = ceil(th * 0.50);
+    CGFloat pw = 16 + tw + 4 + cur + 16;
+    _wordmark.frame = CGRectMake((cw - pw) / 2, y, pw, 40);
+    _title.frame = CGRectMake(16, (40 - th) / 2, tw, th);
+    _cursor.frame = CGRectMake(16 + tw + 4, (40 - th) / 2 + th * 0.12, cur, th * 0.76);
     y += 40 + 2;
     _tagline.frame = CGRectMake(12, y, cw - 24, 20);
     y += 20;
@@ -219,11 +241,19 @@ static UIFont *OKRounded(CGFloat size, UIFontWeight weight) {
     pulse.repeatCount = HUGE_VALF;
     pulse.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
     [_logoGlow.layer addAnimation:pulse forKey:@"pulse"];
+
+    CAKeyframeAnimation *blink = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+    blink.values = @[ @1, @0 ];
+    blink.keyTimes = @[ @0, @0.5 ];
+    blink.calculationMode = kCAAnimationDiscrete;
+    blink.duration = 1.1;
+    blink.repeatCount = HUGE_VALF;
+    [_cursor.layer addAnimation:blink forKey:@"blink"];
 }
 
 - (void)didMoveToWindow {
     [super didMoveToWindow];
-    if (!self.window) { for (CALayer *g in _glows) [g removeAllAnimations]; [_logoGlow.layer removeAllAnimations]; }
+    if (!self.window) { for (CALayer *g in _glows) [g removeAllAnimations]; [_logoGlow.layer removeAllAnimations]; [_cursor.layer removeAllAnimations]; }
     else [self setNeedsLayout];
 }
 

@@ -1,7 +1,7 @@
 // OKSystem: the in-process parts of OkasiKit.
 //   SpringBoard  - "Containers" long-press menu, hide the Settings OTA badge
 //   Preferences  - hide the Software Update badge / banner
-//   appstored    - report a newer iOS version on App Store purchases
+//   appstored, itunesstored - report a newer iOS version on App Store purchases
 //   installd     - accept apps whose MinimumOSVersion is newer than this iOS
 
 #import <UIKit/UIKit.h>
@@ -307,18 +307,20 @@ static NSArray *OKFilterFollowUps(NSArray *items) {
 
 #pragma mark - appstored
 
-// Purchases made by MuffinStore carry "trolled=1" in their buy parameters.
+// The App Store buys through appstored, MuffinStore through itunesstored. MuffinStore's purchases
+// carry "trolled=1" in their buy parameters; the body can be a form or a property list.
 static BOOL OKShouldSpoof(NSURLRequest *req) {
     NSInteger mode = OKInt(gPrefs, @"storeSpoofMode");
     if (mode == 0 || ![req.URL.absoluteString containsString:@"buyProduct"]) return NO;
     if (mode == 2) return YES;
     NSData *body = req.HTTPBody;
-    return body && [body rangeOfData:[@"trolled=1" dataUsingEncoding:NSUTF8StringEncoding] options:0 range:NSMakeRange(0, body.length)].location != NSNotFound;
+    return body && [body rangeOfData:[@"trolled" dataUsingEncoding:NSUTF8StringEncoding] options:0 range:NSMakeRange(0, body.length)].location != NSNotFound;
 }
 
 static NSString *OKSpoofUA(NSString *ua) {
-    NSString *v = gPrefs[@"storeSpoofVersion"];
-    if (![v isKindOfClass:[NSString class]] || !v.length) v = @"18.7";
+    // Some keyboards only offer a decimal comma.
+    NSString *v = [[gPrefs[@"storeSpoofVersion"] description] stringByReplacingOccurrencesOfString:@"," withString:@"."];
+    if ([v rangeOfString:@"^[0-9]+(\\.[0-9]+)*$" options:NSRegularExpressionSearch].location == NSNotFound) v = OKDefaults()[@"storeSpoofVersion"];
     return [ua stringByReplacingOccurrencesOfString:@"iOS/[0-9.]+ " withString:[NSString stringWithFormat:@"iOS/%@ ", v] options:NSRegularExpressionSearch range:NSMakeRange(0, ua.length)];
 }
 
@@ -345,10 +347,17 @@ static NSURLRequest *OKRewrite(NSURLRequest *req) {
 
 #pragma mark - installd
 
+// installd also asks these about watchOS ("does it run on something before 3.0?") to tell what kind of
+// Watch app it has, and that answer must stay true. Only questions about this iOS are ours.
+static BOOL OKAllowNewer(id version) {
+    if (!OKBool(gPrefs, @"allowNewerApps")) return NO;
+    return ![version isKindOfClass:[NSString class]] || [version integerValue] >= 15;
+}
+
 %group installd
 %hook MIBundle
 - (BOOL)isApplicableToOSVersion:(id)version error:(id *)error {
-    if (OKBool(gPrefs, @"allowNewerApps")) return YES;
+    if (OKAllowNewer(version)) return YES;
     return %orig;
 }
 - (BOOL)isApplicableToCurrentOSVersionWithError:(id *)error {
@@ -356,8 +365,25 @@ static NSURLRequest *OKRewrite(NSURLRequest *req) {
     return %orig;
 }
 - (BOOL)isMinimumOSVersion:(id)minimum applicableToOSVersion:(id)version error:(id *)error {
-    if (OKBool(gPrefs, @"allowNewerApps")) return YES;
+    if (OKAllowNewer(version)) return YES;
     return %orig;
+}
+%end
+%end
+
+// A newer app can bring an extension for a feature this iOS doesn't have (YouTube's App Migration), which
+// fails the whole install. Let it through; nothing here will ever ask for that extension.
+%group installdExtensions
+%hook MIExtensionKitBundle
+- (BOOL)validateBundleMetadataWithError:(NSError **)error {
+    NSError *e = nil;
+    if (%orig(&e)) return YES;
+    if (OKBool(gPrefs, @"allowNewerApps") && [e.domain isEqualToString:@"MIInstallerErrorDomain"] && e.code == 59) {   // unknown extension point
+        os_log(gLog, "allowing an extension this iOS doesn't know: %{public}@", e.localizedDescription);
+        return YES;
+    }
+    if (error) *error = e;
+    return NO;
 }
 %end
 %end
@@ -365,7 +391,7 @@ static NSURLRequest *OKRewrite(NSURLRequest *req) {
 %group installd18
 %hook MIBundle
 - (BOOL)_isMinimumOSVersion:(id)minimum applicableToOSVersion:(id)version requiredOS:(unsigned long long)required error:(id *)error {
-    if (OKBool(gPrefs, @"allowNewerApps")) return YES;
+    if (OKAllowNewer(version)) return YES;
     return %orig;
 }
 %end
@@ -402,7 +428,7 @@ static NSURLRequest *OKRewrite(NSURLRequest *req) {
         if (OKHas(@"FLFollowUpController", @selector(pendingFollowUpItems:), NO, "@^")
             && OKHas(@"FLFollowUpController", @selector(pendingFollowUpItemsWithCompletion:), NO, "v@"))
             %init(PrefsFollowUps);
-    } else if ([proc isEqualToString:@"appstored"]) {
+    } else if ([proc isEqualToString:@"appstored"] || [proc isEqualToString:@"itunesstored"]) {
         %init(appstored);
     } else if ([proc isEqualToString:@"installd"]) {
         if (OKHas(@"MIBundle", @selector(isApplicableToOSVersion:error:), NO, "B@^")
@@ -411,6 +437,7 @@ static NSURLRequest *OKRewrite(NSURLRequest *req) {
             %init(installd);
         if (OKHas(@"MIBundle", @selector(_isMinimumOSVersion:applicableToOSVersion:requiredOS:error:), NO, "B@@Q^"))
             %init(installd18);
+        if (OKHas(@"MIExtensionKitBundle", @selector(validateBundleMetadataWithError:), NO, "B^")) %init(installdExtensions);
     }
     os_log(gLog, "OKSystem loaded in %{public}@ (iOS %{public}@)", proc, [UIDevice currentDevice].systemVersion);
 }

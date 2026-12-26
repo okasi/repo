@@ -8,6 +8,7 @@
 //   ccWifiOff / ccBluetoothOff - Control Center buttons turn the radio fully off
 //   skipLockScreen  - waking goes straight to the Home Screen (when unlocked)
 //   magsafeAnimation - MagSafe charging ring on any charger
+//   autoLowPower    - Low Power Mode while idle or locked, off again when used
 
 #import <UIKit/UIKit.h>
 #import <os/log.h>
@@ -892,6 +893,147 @@ static void XAfter(double s, dispatch_block_t b) { dispatch_after(dispatch_time(
 %end
 %end
 
+#pragma mark - Auto Low Power Mode
+
+// Low Power Mode turns on after 5 minutes without input while the phone is in
+// use, or 30 s after it locks, and off again on the next input / unlock. Only
+// ever undoes what it did itself: if Low Power Mode is already on (by hand, or
+// iOS's 20% prompt) it's left alone, and turning it off by hand wins until the
+// next idle period. No hooks: SpringBoard has the entitlements for powerd's
+// Low Power Mode service and for AttentionAwareness, which is what its own
+// auto-lock timer uses for "no touches, buttons or keyboard for N seconds".
+@interface _PMLowPowerMode : NSObject
++ (instancetype)sharedInstance;
+- (BOOL)setPowerMode:(long long)mode fromSource:(NSString *)source;
+@end
+@interface AWAttentionAwarenessConfiguration : NSObject
+- (void)setIdentifier:(NSString *)identifier;
+- (void)setEventMask:(unsigned long long)mask;
+- (void)setAttentionLostTimeout:(double)timeout;
+@end
+@interface AWAttentionAwarenessClient : NSObject
+- (void)setConfiguration:(AWAttentionAwarenessConfiguration *)config;
+- (void)setEventHandlerWithQueue:(dispatch_queue_t)queue block:(void (^)(id event))block;
+- (BOOL)resumeWithError:(NSError **)error;
+- (BOOL)resetAttentionLostTimeoutWithError:(NSError **)error;
+@end
+@interface SBLockScreenManager (OKLowPower)
++ (instancetype)sharedInstance;
+@end
+
+#define XLP_IDLE 300.0
+#define XLP_LOCKED 30.0
+// AWAttentionEventMask bits (from AWAttentionEvent's descriptions on iOS 16):
+// Button 1<<1, Keyboard 1<<2, Digitizer 1<<3, Pointer 1<<4, GameController 1<<6, Touch ID 1<<9.
+#define XLP_EVENTS ((1ull << 1) | (1ull << 2) | (1ull << 3) | (1ull << 4) | (1ull << 6) | (1ull << 9))
+#define XLP_STATE_PATH OK_CONTAINERS_DIR @"/lowpower.plist"
+
+static AWAttentionAwarenessClient *xLPClient;
+static BOOL xLPOurs;          // Low Power Mode is on because we turned it on
+static NSUInteger xLPLockGen; // cancels a pending "30 s after lock"
+
+static BOOL XLPLocked(void) { return [[%c(SBLockScreenManager) sharedInstance] isUILocked]; }
+static BOOL XLPScreenOn(void) { SBBacklightController *bc = [%c(SBBacklightController) sharedInstanceIfExists]; return bc ? bc.screenIsOn : YES; }
+
+// Survives a respring, so an unlock afterwards still turns it back off.
+static void XLPSaveOurs(BOOL ours) {
+    xLPOurs = ours;
+    if (ours) [@{ @"ours": @YES } writeToFile:XLP_STATE_PATH atomically:YES];
+    else [[NSFileManager defaultManager] removeItemAtPath:XLP_STATE_PATH error:nil];
+}
+
+static void XLPSet(BOOL on, NSString *why) {
+    BOOL lpm = NSProcessInfo.processInfo.isLowPowerModeEnabled;
+    if (on) {
+        if (lpm || xLPOurs) return;   // already on: someone else's, leave it
+        XLPSaveOurs(YES);
+    } else {
+        if (!xLPOurs) return;
+        XLPSaveOurs(NO);
+        if (!lpm) return;
+    }
+    BOOL ok = [[%c(_PMLowPowerMode) sharedInstance] setPowerMode:on fromSource:@"OkasiKit"];
+    os_log(xLog, "auto low power %{public}s (%{public}@)%{public}s", on ? "on" : "off", why, ok ? "" : ": refused");
+    if (!ok && on) XLPSaveOurs(NO);
+}
+
+static void XLPLockChanged(void) {
+    NSUInteger gen = ++xLPLockGen;
+    if (!XLPLocked()) {
+        XLPSet(NO, @"unlocked");
+        [xLPClient resetAttentionLostTimeoutWithError:NULL];
+        return;
+    }
+    if (!XB(@"autoLowPower")) return;
+    XAfter(XLP_LOCKED, ^{
+        if (gen == xLPLockGen && XB(@"autoLowPower") && XLPLocked()) XLPSet(YES, @"locked");
+    });
+}
+
+static void XLPPrefsChanged(void) {
+    if (!xLPClient) return;
+    if (!XB(@"autoLowPower")) { xLPLockGen++; XLPSet(NO, @"setting off"); }
+    else if (XLPLocked()) XLPLockChanged();
+}
+
+static BOOL XLPInit(void) {
+    dlopen("/System/Library/PrivateFrameworks/LowPowerMode.framework/LowPowerMode", RTLD_LAZY);
+    dlopen("/System/Library/PrivateFrameworks/AttentionAwareness.framework/AttentionAwareness", RTLD_LAZY);
+    if (!OKHasMethod(xLog, @"_PMLowPowerMode", @selector(sharedInstance), YES, "@")
+        || !OKHasMethod(xLog, @"_PMLowPowerMode", @selector(setPowerMode:fromSource:), NO, "Bq@")
+        || !OKHasMethod(xLog, @"AWAttentionAwarenessConfiguration", @selector(setIdentifier:), NO, "v@")
+        || !OKHasMethod(xLog, @"AWAttentionAwarenessConfiguration", @selector(setEventMask:), NO, "vQ")
+        || !OKHasMethod(xLog, @"AWAttentionAwarenessConfiguration", @selector(setAttentionLostTimeout:), NO, "vd")
+        || !OKHasMethod(xLog, @"AWAttentionAwarenessClient", @selector(setConfiguration:), NO, "v@")
+        || !OKHasMethod(xLog, @"AWAttentionAwarenessClient", @selector(setEventHandlerWithQueue:block:), NO, "v@@")
+        || !OKHasMethod(xLog, @"AWAttentionAwarenessClient", @selector(resumeWithError:), NO, "B^")
+        || !OKHasMethod(xLog, @"AWAttentionAwarenessClient", @selector(resetAttentionLostTimeoutWithError:), NO, "B^")
+        || !OKHasMethod(xLog, @"SBLockScreenManager", @selector(sharedInstance), YES, "@")
+        || !OKHasMethod(xLog, @"SBLockScreenManager", @selector(isUILocked), NO, "B")
+        || !OKHasMethod(xLog, @"SBBacklightController", @selector(sharedInstanceIfExists), YES, "@")
+        || !OKHasMethod(xLog, @"SBBacklightController", @selector(screenIsOn), NO, "B"))
+        return NO;
+    Class lost = NSClassFromString(@"AWAttentionLostEvent");
+    if (!lost) return NO;
+
+    xLPOurs = [[NSDictionary dictionaryWithContentsOfFile:XLP_STATE_PATH][@"ours"] boolValue];
+    if (xLPOurs && !NSProcessInfo.processInfo.isLowPowerModeEnabled) XLPSaveOurs(NO);
+
+    AWAttentionAwarenessConfiguration *cfg = [NSClassFromString(@"AWAttentionAwarenessConfiguration") new];
+    cfg.identifier = @"com.okasi.okasikit.lowpower";
+    cfg.eventMask = XLP_EVENTS;
+    cfg.attentionLostTimeout = XLP_IDLE;
+    xLPClient = [NSClassFromString(@"AWAttentionAwarenessClient") new];
+    xLPClient.configuration = cfg;
+    [xLPClient setEventHandlerWithQueue:dispatch_get_main_queue() block:^(id event) {
+        if (XLPLocked()) return;   // the lock-screen side is handled by lock / unlock
+        if ([event isKindOfClass:lost]) {
+            if (XB(@"autoLowPower") && XLPScreenOn()) XLPSet(YES, @"idle");
+        } else {
+            XLPSet(NO, @"active");
+        }
+    }];
+    NSError *err = nil;
+    if (![xLPClient resumeWithError:&err]) {
+        os_log(xLog, "auto low power: attention client failed: %{public}@", err);
+        xLPClient = nil;
+        return NO;
+    }
+
+    int token;
+    notify_register_dispatch("com.apple.springboard.lockstate", &token, dispatch_get_main_queue(), ^(int t) { XLPLockChanged(); });
+    // Turned off by hand (or by iOS at 80% on the charger): it's no longer ours to undo.
+    [[NSNotificationCenter defaultCenter] addObserverForName:NSProcessInfoPowerStateDidChangeNotification object:nil queue:NSOperationQueue.mainQueue
+                                                  usingBlock:^(NSNotification *n) {
+        if (xLPOurs && !NSProcessInfo.processInfo.isLowPowerModeEnabled) { XLPSaveOurs(NO); os_log(xLog, "auto low power: turned off elsewhere"); }
+    }];
+    // okctl teardown (uninstall): put it back.
+    notify_register_dispatch("com.okasi.okasikit/lowpower-restore", &token, dispatch_get_main_queue(), ^(int t) { xLPLockGen++; XLPSet(NO, @"removed"); });
+    // SpringBoard starts locked after a respring.
+    dispatch_async(dispatch_get_main_queue(), ^{ XLPLockChanged(); });
+    return YES;
+}
+
 #pragma mark -
 
 #define XHas(cls, sel, meta, types) OKHasMethod(xLog, cls, sel, meta, types)
@@ -906,6 +1048,8 @@ static void XSaveFeatures(void) {
 }
 
 void OKThemesInit(NSMutableDictionary *features);
+void OKCompatInit(NSMutableDictionary *features);
+void OKClassicLockInit(NSMutableDictionary *features);
 
 %ctor {
     if (![[NSProcessInfo processInfo].processName isEqualToString:@"SpringBoard"]) return;
@@ -913,7 +1057,7 @@ void OKThemesInit(NSMutableDictionary *features);
     xFeatures = [NSMutableDictionary dictionary];
     XLoadPrefs();
     int token;
-    notify_register_dispatch(OK_NOTIFY_APPLY, &token, dispatch_get_main_queue(), ^(int t) { XLoadPrefs(); });
+    notify_register_dispatch(OK_NOTIFY_APPLY, &token, dispatch_get_main_queue(), ^(int t) { XLoadPrefs(); XLPPrefsChanged(); });
     // "Preview" buttons on the Animations page.
     notify_register_dispatch("com.okasi.okasikit/preview-tv", &token, dispatch_get_main_queue(), ^(int t) {
         if (!xTVBusy && dlsym(RTLD_DEFAULT, "_UICreateScreenUIImage")) XTVPlay(nil);
@@ -991,6 +1135,8 @@ void OKThemesInit(NSMutableDictionary *features);
         && XHas(@"BluetoothManager", @selector(setPowered:), NO, "BB"))
         { %init(CCBluetooth); XFeature(@"ccBluetooth"); }
     OKThemesInit(xFeatures);
+    OKCompatInit(xFeatures);
+    OKClassicLockInit(xFeatures);
     if (XHas(@"SBUIController", @selector(playChargingChimeIfAppropriate), NO, "v")) { %init(ChargeSound); XFeature(@"chargeSound"); }
     if (XHas(@"CSPowerChangeObserver", @selector(update), NO, "v")
         && XHas(@"CSPowerChangeObserver", @selector(isConnectedToPower), NO, "B")
@@ -1004,5 +1150,6 @@ void OKThemesInit(NSMutableDictionary *features);
         && XHas(@"SBLockScreenManager", @selector(isUILocked), NO, "B")
         && XHas(@"SBFUserAuthenticationController", @selector(isAuthenticated), NO, "B"))
         { %init(SkipLock); XFeature(@"skipLock"); }
+    if (XLPInit()) XFeature(@"autoLowPower");
     XSaveFeatures();
 }

@@ -15,6 +15,9 @@
 	<true/>
 	<key>KeepAlive</key>
 	<true/>
+	<!-- Newer-iOS apps and widgets wait for okctl while they start. The default runs it at background speed. -->
+	<key>ProcessType</key>
+	<string>Interactive</string>
 	<key>StandardErrorPath</key>
 	<string>/var/jb/var/log/okctl.log</string>
 </dict>

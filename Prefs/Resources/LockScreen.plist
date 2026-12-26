@@ -8,6 +8,24 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
+			<string>The Lock Screen from iOS 6: glossy bars with the big clock on top and “slide to unlock” below, over your own wallpaper. Notifications and the music player show between the bars. Tap the camera, or drag it up, to open Camera. Lock Screen widgets and the torch button are hidden while this is on; the torch stays in Control Center. With a passcode set, sliding asks for it.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>classicLock</string>
+			<key>label</key>
+			<string>iOS 6 Lock Screen</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
 			<string>Pressing the side or Home button goes straight to the Home Screen (or the app you were in) instead of the Lock Screen. With a passcode set, Touch ID or the passcode is still needed whenever iOS would ask for it, so this never makes the phone less secure.</string>
 		</dict>
 		<dict>

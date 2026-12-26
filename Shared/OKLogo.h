@@ -1,8 +1,9 @@
 // The OkasiKit logo, drawn with CoreGraphics only so the same code renders the
 // PNG icons on macOS (scripts/render-icons.c) and the hero logo in Settings.
 //
-// A violet→pink tile holding a white ring (the "O") whose stroke is cut by a
-// lightning spark: one kit, switched on.
+// A black tile with a green terminal prompt: ">ok" and a cursor, the
+// same look as the ">okasi_kit" wordmark. The letters are strokes, not a font,
+// so the icon looks the same everywhere.
 //
 // Coordinates are y-down (UIKit). On a y-up context, flip the CTM first.
 #pragma once
@@ -10,30 +11,8 @@
 #include <math.h>
 #include <stdbool.h>
 
-static inline CGGradientRef OKLogoGradient(CGColorSpaceRef cs) {
-    const CGFloat c[] = {
-        0.36, 0.30, 1.00, 1,   // #5C4DFF indigo
-        0.66, 0.28, 0.98, 1,   // #A947FA violet
-        1.00, 0.36, 0.56, 1,   // #FF5C8F pink
-        1.00, 0.62, 0.38, 1,   // #FF9E61 apricot
-    };
-    const CGFloat l[] = { 0, 0.45, 0.82, 1 };
-    return CGGradientCreateWithColorComponents(cs, c, l, 4);
-}
-
-// Four-point sparkle centred on (x, y) with radius r.
-static inline void OKLogoAddSparkle(CGMutablePathRef p, CGFloat x, CGFloat y, CGFloat r) {
-    const CGFloat k = r * 0.16;   // how plump the arms are
-    CGPathMoveToPoint(p, NULL, x, y - r);
-    CGPathAddQuadCurveToPoint(p, NULL, x + k, y - k, x + r, y);
-    CGPathAddQuadCurveToPoint(p, NULL, x + k, y + k, x, y + r);
-    CGPathAddQuadCurveToPoint(p, NULL, x - k, y + k, x - r, y);
-    CGPathAddQuadCurveToPoint(p, NULL, x - k, y - k, x, y - r);
-    CGPathCloseSubpath(p);
-}
-
 // Draws the logo into the square (0, 0, s, s). `tile` draws the rounded
-// gradient background; without it only the white glyph is drawn. `square`
+// dark background; without it only the green glyphs are drawn. `square`
 // leaves the tile's corners unrounded, for app icons that iOS masks itself.
 static inline void OKLogoDrawShape(CGContextRef ctx, CGFloat s, bool tile, bool square) {
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
@@ -47,44 +26,50 @@ static inline void OKLogoDrawShape(CGContextRef ctx, CGFloat s, bool tile, bool 
         CGContextClip(ctx);
         CGPathRelease(bg);
 
-        CGGradientRef g = OKLogoGradient(cs);
-        CGContextDrawLinearGradient(ctx, g, CGPointMake(s * 0.05, 0), CGPointMake(s * 0.95, s), kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+        const CGFloat c[] = { 0.10, 0.09, 0.16, 1,   0.02, 0.02, 0.05, 1 };   // #1A1729 → #05050D
+        const CGFloat l[] = { 0, 1 };
+        CGGradientRef g = CGGradientCreateWithColorComponents(cs, c, l, 2);
+        CGContextDrawLinearGradient(ctx, g, CGPointMake(0, 0), CGPointMake(s * 0.4, s), kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
         CGGradientRelease(g);
 
-        // Soft sheen from the top left and a darker bottom edge for depth.
-        const CGFloat hc[] = { 1, 1, 1, 0.30,  1, 1, 1, 0 }, hl[] = { 0, 1 };
-        CGGradientRef hg = CGGradientCreateWithColorComponents(cs, hc, hl, 2);
-        CGContextDrawRadialGradient(ctx, hg, CGPointMake(s * 0.22, s * 0.08), 0, CGPointMake(s * 0.22, s * 0.08), s * 0.80, 0);
-        CGGradientRelease(hg);
-        const CGFloat dc[] = { 0.10, 0, 0.25, 0,  0.10, 0, 0.25, 0.22 }, dl[] = { 0, 1 };
-        CGGradientRef dg = CGGradientCreateWithColorComponents(cs, dc, dl, 2);
-        CGContextDrawLinearGradient(ctx, dg, CGPointMake(0, s * 0.55), CGPointMake(0, s), 0);
-        CGGradientRelease(dg);
+        // A faint green glow under the prompt, like a lit screen.
+        const CGFloat gc[] = { 0.29, 0.87, 0.50, 0.20,   0.29, 0.87, 0.50, 0 };
+        CGGradientRef gg = CGGradientCreateWithColorComponents(cs, gc, l, 2);
+        CGContextDrawRadialGradient(ctx, gg, CGPointMake(s * 0.5, s * 0.56), 0, CGPointMake(s * 0.5, s * 0.56), s * 0.62, 0);
+        CGGradientRelease(gg);
     }
 
-    // Glyph, with a soft drop shadow so it lifts off the tile.
-    const CGFloat sc[] = { 0.10, 0.02, 0.25, 0.35 };
-    CGColorRef shadow = CGColorCreate(cs, sc);
-    CGContextSetShadowWithColor(ctx, CGSizeZero, s * 0.045, shadow);
-    CGColorRelease(shadow);
+    // Glyphs: green (#4ADE80) with a soft glow.
+    const CGFloat sc[] = { 0.29, 0.87, 0.50, 0.55 };
+    CGColorRef glow = CGColorCreate(cs, sc);
+    CGContextSetShadowWithColor(ctx, CGSizeZero, s * 0.05, glow);
+    CGColorRelease(glow);
     CGContextBeginTransparencyLayer(ctx, NULL);
-    CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
-    CGContextSetRGBStrokeColor(ctx, 1, 1, 1, 1);
-
-    // The ring, open at the top right where the spark sits.
-    const CGFloat cx = s * 0.445, cy = s * 0.560, r = s * 0.230, w = s * 0.100;
-    CGContextSetLineWidth(ctx, w);
+    CGContextSetRGBFillColor(ctx, 0.29, 0.87, 0.50, 1);
+    CGContextSetRGBStrokeColor(ctx, 0.29, 0.87, 0.50, 1);
+    CGContextSetLineWidth(ctx, s * 0.075);
     CGContextSetLineCap(ctx, kCGLineCapRound);
-    CGContextAddArc(ctx, cx, cy, r, -M_PI * 0.06, -M_PI * 0.56 + 2 * M_PI, false);
-    CGContextStrokePath(ctx);
+    CGContextSetLineJoin(ctx, kCGLineJoinRound);
 
-    // Main spark at the gap, a small one beside it.
-    CGMutablePathRef sp = CGPathCreateMutable();
-    OKLogoAddSparkle(sp, s * 0.715, s * 0.285, s * 0.150);
-    OKLogoAddSparkle(sp, s * 0.845, s * 0.500, s * 0.058);
-    CGContextAddPath(ctx, sp);
-    CGContextFillPath(ctx);
-    CGPathRelease(sp);
+    const CGFloat dy = s * 0.005;   // optical centring: the k's stem is taller than the rest
+    CGContextSetLineWidth(ctx, s * 0.070);
+    // ">" prompt
+    CGContextMoveToPoint(ctx, s * 0.095, s * 0.440 + dy);
+    CGContextAddLineToPoint(ctx, s * 0.195, s * 0.545 + dy);
+    CGContextAddLineToPoint(ctx, s * 0.095, s * 0.650 + dy);
+    CGContextStrokePath(ctx);
+    // "o"
+    CGContextStrokeEllipseInRect(ctx, CGRectMake(s * 0.325, s * 0.470 + dy, s * 0.170, s * 0.170));
+    // "k": a stem and two arms
+    CGContextMoveToPoint(ctx, s * 0.615, s * 0.335 + dy);
+    CGContextAddLineToPoint(ctx, s * 0.615, s * 0.640 + dy);
+    CGContextMoveToPoint(ctx, s * 0.745, s * 0.460 + dy);
+    CGContextAddLineToPoint(ctx, s * 0.615, s * 0.560 + dy);
+    CGContextMoveToPoint(ctx, s * 0.655, s * 0.540 + dy);
+    CGContextAddLineToPoint(ctx, s * 0.755, s * 0.640 + dy);
+    CGContextStrokePath(ctx);
+    // Cursor: an underscore block, wide enough that it doesn't read as a letter
+    CGContextFillRect(ctx, CGRectMake(s * 0.820, s * 0.605 + dy, s * 0.100, s * 0.070));
 
     CGContextEndTransparencyLayer(ctx);
     CGContextRestoreGState(ctx);

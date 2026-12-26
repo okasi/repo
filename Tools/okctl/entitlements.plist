@@ -16,6 +16,10 @@
 	<true/>
 	<key>com.apple.private.persona-mgmt</key>
 	<true/>
+	<key>task_for_pid-allow</key>
+	<true/>
+	<key>com.apple.system-task-ports</key>
+	<true/>
 	<key>com.apple.powerui.smartcharging</key>
 	<true/>
 	<key>com.apple.private.iokit.battery</key>

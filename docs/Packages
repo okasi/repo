@@ -1,20 +1,20 @@
 Package: com.okasi.okasikit
-Version: 1.6.11
+Version: 1.6.12
 Architecture: iphoneos-arm64
 Maintainer: okasi
-Installed-Size: 39896
+Installed-Size: 44424
 Depends: firmware (>= 15.0), mobilesubstrate, preferenceloader, com.opa334.altlist, python3
 Conflicts: com.eolnmsuk.antidarksword, dev.mineek.appstoretroller
 Replaces: com.eolnmsuk.antidarksword
 Provides: com.eolnmsuk.antidarksword, com.anemonetheming.anemone (= 3.0)
-Filename: debs/com.okasi.okasikit_1.6.11_iphoneos-arm64.deb
-Size: 15460050
-MD5sum: 22c714b082ba9b4eac1502a9a0819a84
-SHA1: b0f0c65fd3d04f8bb90d633ed75f3a2f7e6ff9ba
-SHA256: 72cd6e1e21e54c24c84be9bfb1baf3e3352037600303e5299340491c0a8c1531
+Filename: debs/com.okasi.okasikit_1.6.12_iphoneos-arm64.deb
+Size: 16347312
+MD5sum: 5b2bcb9953b4696e2dc2a7ca063314f5
+SHA1: 6916b4862852080afabaf38a937f173893a436d1
+SHA256: 32175f48bd5cc400192afacfb1fdd8655493b55b0a407f05222beb292d959853
 Section: Tweaks
 Homepage: https://github.com/okasi/repo
-Description: AntiDarkSword exploit mitigation, Personal Hotspot keep-awake and VPN sharing, Tailscale remote access to the phone and its hotspot devices, OTA blocking, newer-iOS App Store apps, per-app data containers, keep-running apps, faster animations with TV lock and button pop-outs, Anemone-compatible icon themes, app-coloured notifications, real Control Center Wi-Fi/Bluetooth off, a charge limit, never-pause charging, the MagSafe charging ring and silent charging, background-service trimming and clean up, in one package.
+Description: AntiDarkSword exploit mitigation, Personal Hotspot keep-awake and VPN sharing, Tailscale remote access to the phone and its hotspot devices, OTA blocking, newer-iOS App Store apps, per-app data containers, keep-running apps, faster animations with TV lock and button pop-outs, Anemone-compatible icon themes, app-coloured notifications, the iOS 6 Lock Screen, real Control Center Wi-Fi/Bluetooth off, a charge limit, never-pause charging, the MagSafe charging ring and silent charging, background-service trimming, clean up, security fixes for iOS bugs Apple never patched, and iOS 17/18 apps that start on iOS 16, in one package.
 Author: okasi
 Depiction: https://okasi.github.io/repo/depictions/com.okasi.okasikit.html
 Icon: https://okasi.github.io/repo/CydiaIcon.png

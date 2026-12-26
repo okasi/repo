@@ -23,19 +23,23 @@ https://okasi.github.io/repo/, so **pushing to `main` publishes a release to use
 | --- | --- | --- |
 | `Shared/OKPrefs.h` | everything | Setting keys and **defaults** (`OKDefaults`), file paths, notify names, `OKWriteSetting` |
 | `Shared/OKHook.h` | tweaks | `OKHasMethod` guard used before every `%init` |
-| `Tweaks/OKSystem/` | SpringBoard, Settings, appstored, installd | `Tweak.x` core, `Extras.x` most SpringBoard features, `Themes.x`, `Hotspot.x` |
+| `Tweaks/OKSystem/` | SpringBoard, Settings, appstored, itunesstored, installd | `Tweak.x` core, `Extras.x` most SpringBoard features, `Themes.x`, `Hotspot.x`, `ClassicLock.x` (iOS 6 Lock Screen; its view, `ClassicLockView.m`, is plain UIKit and runs in the Simulator) |
 | `Tweaks/OKContainers/` | containermanagerd | per-app data containers |
 | `Tweaks/OKApp/` | every app | animation speed, container HOME, version reporting |
+| `Tweaks/OKExtensions/` | extensionkitservice, pkd, dasd | newer-iOS apps' widgets, extensions and background launches: adds `OKCompat16.dylib` to their launch and has okctl catch them |
+| `Tweaks/OKPatches/` | every Foundation process (backup fix only in backupd/BackupAgent2) | security fixes Apple hasn't shipped for this iOS, one switch each: Brotli (libcompression + JetEngine, decoder wrapped in `Brotli.c`, checked on a Mac with `check.c` + `scripts/check-brotli.sh`), TLS certificate chain (libboringssl), backups (MobileBackup). `notes/cve-audit/` lists the CVEs Apple fixed after iOS 16.7.16 and what each needs |
 | `Tools/okctl/main.m` | root daemon + CLI | applies settings: launchd services, hotspot daemons, containers, battery/charging, clean up |
 | `Tools/okctl/entitlements.plist` | | add entitlements here when okctl calls a new private API |
 | `Tools/hotspot/` | | builds pftun/misctl/hsguard from vendored sources |
 | `Tools/launcher/` | Home Screen | `OkasiKit.app`: opens `prefs:root=OkasiKit`; registered by `uicache` in postinst, unregistered in prerm |
+| `Tools/compat/` | newer-iOS apps | builds `OKCompat16.dylib`, iOS 17/18 API for iOS 16 (`syms.txt` lists what it exports; `newapi.m` adds missing Objective-C methods; `metal.mm` converts newer shaders; `packs.mm` reads type names iOS 16's Swift can't); loaded by `Tweaks/OKSystem/Compat.x` and `Tools/okctl/compat.m`, see `Shared/OKCompat.h` |
 | `Tools/identify/` | okctl (python3) | `okasikit-identify`: probes one hotspot device and prints JSON (name, kind, SF Symbol, details) |
 | `Tools/tailscale/` | | entitlements for `tailscaled`, which `scripts/build-tailscale.sh` builds from Tailscale's source (Remote Access) |
 | `Prefs/` | Settings | `OKRootListController.m` (root list, status rows, feature greying), one `Resources/<Page>.plist` per page |
 | `layout/` | | LaunchDaemon plist, PreferenceLoader entry, DEBIAN scripts |
-| `vendor/` | | upstream code; keep changes minimal and note them in README "Layout" |
-| `docs/` | | repo index, debs, depictions (`.json` for Sileo, `.html` for others), `index.html` |
+| `vendor/` | | upstream code (`brotli` is the decoder only, unmodified from its release tag); keep changes minimal and note them in README "Layout" |
+| `docs/` | | repo index, debs, depictions (`.json` for Sileo, `.html` for others), `index.html`, `wordmark.png` (Sileo depiction header; the Settings header draws the same `>okasi_kit` in code) |
+| `notes/` | | how-tos that aren't part of the package (e.g. `dopamine-auto-resign.md`) |
 
 ## Build
 
@@ -83,6 +87,23 @@ export THEOS=$HOME/theos PATH=/opt/homebrew/opt/make/libexec/gnubin:$PATH
   - Short comments explaining *why* (iOS quirks, measured values), not what.
   - Match the surrounding code; no new dependencies without a reason.
 - Don't commit build output (`.theos/`, `packages/`, `.build/`, `.deps/`). `docs/debs/` holds **only the current deb**.
+
+## Newer-iOS apps (`Tools/compat`)
+
+- `build.py` fails when a symbol in `syms.txt` has no implementation. `OK_PROBE=1` leaves gaps instead, for development only.
+- The library exports under Apple's names. Calling the function you replace from inside its replacement calls yourself forever; reach iOS's version another way (`style.format(self)`, not `formatted(style)`).
+- Never name an app in code: everything goes by `OKNewerAppMinimum`. List a symbol in `syms.txt` as soon as it's implemented, not when an app first asks for it.
+- `ok_hook` only from a constructor: it stops all threads, and one of them may hold a lock it needs.
+- iOS 17 and 18 moved some Swift libraries into their frameworks. The ones to load for an app are in `OK_MOVED_LIBS` (`Shared/OKCompat.h`).
+- Scripts for web views are in `newapi.m` (`addWebScripts`). A blank web page is usually missing JavaScript: catch `error` events in every frame to see which.
+- Apps often take system functions through their own frameworks' re-exports; `compat.m` follows those (`OKPassedOn`).
+- iOS starts apps ahead of time and can freeze one while it loads, for minutes. Never give a launch a time limit. Launches frozen when okctl restarts are ended by `OKEndFrozen`.
+- An empty reference to a type (`names.m`, `leftOut`) is normal: the app does without it on the iOS it targets. In the log, `the type for X+offset isn't on this iOS` gives the import slot; look it up with `dyld_info -fixups`. `Swift found no type for …` right before a crash names the type to add.
+- Views added only as markers (gesture, scroll probes) need `.allowsHitTesting(false)`: an app may move its content away from under them, and they then swallow every touch.
+- Dead taps while the view tree looks right: iOS 16's list rows remember where they were before the page moved (`listHit` in `newapi.m`). Tap at the old offset to check.
+- Newer option numbers can throw on iOS 16 instead of returning an error (`LAPolicy` 3 and 4, `addPolicies`).
+- App Store binaries that need iOS 26 lack the copy protection data iOS 16 reads. They can't start; leave it at that.
+- After changing `compat.m` or launch code, start one app 20 times or more: races there fail only one start in ten or so.
 
 ## Testing on a device
 

@@ -7,7 +7,9 @@
 //   - charge limit (pauses charging at a level) and Clean Up
 //   - Remote Access: runs tailscaled and keeps its name and hotspot route in step
 //
-// usage: okctl daemon | apply | containers | teardown | status | clean | battery | tailscale | set <key> <value>
+//   - newer-iOS apps: adds the iOS 17 features they need while they launch (compat.m)
+//
+// usage: okctl daemon | apply | containers | teardown | status | clean | battery | tailscale | compat [-v] | set <key> <value>
 //        okctl exec <MB> <program> [args...]   (raise the memory limit, then run program)
 
 #import <Foundation/Foundation.h>
@@ -30,6 +32,7 @@
 #include <sys/un.h>
 #import <objc/message.h>
 #import "../../Shared/OKContainersState.h"
+#import "compat.h"
 
 extern char **environ;
 
@@ -1031,7 +1034,8 @@ static int OKSetCLI(int argc, char *argv[]) {
     if (argc < 4) { fprintf(stderr, "usage: okctl set <key> <true|false|number|string>\n"); return 1; }
     NSString *key = @(argv[2]), *raw = @(argv[3]);
     id val;
-    if ([raw isEqual:@"true"] || [raw isEqual:@"yes"]) val = @YES;
+    if ([OKDefaults()[key] isKindOfClass:NSString.class]) val = raw;   // "27.2" is a version, not a number
+    else if ([raw isEqual:@"true"] || [raw isEqual:@"yes"]) val = @YES;
     else if ([raw isEqual:@"false"] || [raw isEqual:@"no"]) val = @NO;
     else if ([raw rangeOfString:@"^-?[0-9]+$" options:NSRegularExpressionSearch].location != NSNotFound) val = @(raw.integerValue);
     else if ([raw rangeOfString:@"^-?[0-9]*\\.[0-9]+$" options:NSRegularExpressionSearch].location != NSNotFound) val = @(raw.doubleValue);
@@ -1067,9 +1071,10 @@ int main(int argc, char *argv[]) {
             return 0;
         }
         if ([cmd isEqual:@"apply"]) { OKApply(NO); return 0; }
-        if ([cmd isEqual:@"teardown"]) { OKApply(YES); return 0; }
+        if ([cmd isEqual:@"teardown"]) { OKApply(YES); notify_post("com.okasi.okasikit/lowpower-restore"); return 0; }
         if ([cmd isEqual:@"containers"]) return OKContainersCLI(argc, argv);
         if ([cmd isEqual:@"set"]) return OKSetCLI(argc, argv);
+        if ([cmd isEqual:@"compat"]) return OKCompatCLI(argc > 2 ? !strcmp(argv[2], "-vv") ? 2 : !strcmp(argv[2], "-v") : 0);
         if ([cmd isEqual:@"clean"]) { OKClean(); return 0; }
         if ([cmd isEqual:@"battery"]) { OKApplyBattery(OKReadPrefs(), NO); printf("%s\n%s\n", OKBatteryProps().description.UTF8String, [NSDictionary dictionaryWithContentsOfFile:OK_BATTERY_PATH].description.UTF8String); return 0; }
         if ([cmd isEqual:@"status"]) {
@@ -1077,7 +1082,7 @@ int main(int argc, char *argv[]) {
                    OKContainersLoad().description.UTF8String, [NSDictionary dictionaryWithContentsOfFile:UNLOADED_PATH].description.UTF8String);
             return 0;
         }
-        if (![cmd isEqual:@"daemon"]) { fprintf(stderr, "usage: okctl daemon | apply | teardown | status | clean | battery | tailscale | set <key> <value> | containers [list|new|switch|delete] | exec <MB> <program> [args...]\n"); return 1; }
+        if (![cmd isEqual:@"daemon"]) { fprintf(stderr, "usage: okctl daemon | apply | teardown | status | clean | battery | tailscale | compat [-v] | set <key> <value> | containers [list|new|switch|delete] | exec <MB> <program> [args...]\n"); return 1; }
         gDaemon = YES;
 
         OKLog(@"okctl daemon starting");
@@ -1125,6 +1130,7 @@ int main(int argc, char *argv[]) {
         notify_register_dispatch(OK_NOTIFY_TS_REFRESH, &token, q, ^(int t) { OKTSSyncAsync(); });
         notify_register_dispatch(OK_NOTIFY_TS_LOGIN, &token, q, ^(int t) { OKTSLogin(); });
         notify_register_dispatch(OK_NOTIFY_TS_LOGOUT, &token, q, ^(int t) { OKTSLogout(); });
+        OKCompatWatch(^(NSString *m) { OKLog(@"%@", m); });
         OKWatchBattery(q);
         // Remote Access: follow login, approval and device-name changes.
         dispatch_source_t tst = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, gTSQueue);
