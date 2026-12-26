@@ -1050,6 +1050,7 @@ static void XSaveFeatures(void) {
 void OKThemesInit(NSMutableDictionary *features);
 void OKCompatInit(NSMutableDictionary *features);
 void OKClassicLockInit(NSMutableDictionary *features);
+void OKHomeTorchInit(NSMutableDictionary *features);
 
 %ctor {
     if (![[NSProcessInfo processInfo].processName isEqualToString:@"SpringBoard"]) return;
@@ -1137,6 +1138,7 @@ void OKClassicLockInit(NSMutableDictionary *features);
     OKThemesInit(xFeatures);
     OKCompatInit(xFeatures);
     OKClassicLockInit(xFeatures);
+    OKHomeTorchInit(xFeatures);
     if (XHas(@"SBUIController", @selector(playChargingChimeIfAppropriate), NO, "v")) { %init(ChargeSound); XFeature(@"chargeSound"); }
     if (XHas(@"CSPowerChangeObserver", @selector(update), NO, "v")
         && XHas(@"CSPowerChangeObserver", @selector(isConnectedToPower), NO, "B")

@@ -23,7 +23,7 @@ https://okasi.github.io/repo/, so **pushing to `main` publishes a release to use
 | --- | --- | --- |
 | `Shared/OKPrefs.h` | everything | Setting keys and **defaults** (`OKDefaults`), file paths, notify names, `OKWriteSetting` |
 | `Shared/OKHook.h` | tweaks | `OKHasMethod` guard used before every `%init` |
-| `Tweaks/OKSystem/` | SpringBoard, Settings, appstored, itunesstored, installd | `Tweak.x` core, `Extras.x` most SpringBoard features, `Themes.x`, `Hotspot.x`, `ClassicLock.x` (iOS 6 Lock Screen; its view, `ClassicLockView.m`, is plain UIKit and runs in the Simulator) |
+| `Tweaks/OKSystem/` | SpringBoard, Settings, appstored, itunesstored, installd | `Tweak.x` core, `Extras.x` most SpringBoard features, `Themes.x`, `Hotspot.x`, `ClassicLock.x` (iOS 6 Lock Screen; its view, `ClassicLockView.m`, is plain UIKit and runs in the Simulator), `HomeTorch.x` (hold Home for the flashlight) |
 | `Tweaks/OKContainers/` | containermanagerd | per-app data containers |
 | `Tweaks/OKApp/` | every app | animation speed, container HOME, version reporting |
 | `Tweaks/OKExtensions/` | extensionkitservice, pkd, dasd | newer-iOS apps' widgets, extensions and background launches: adds `OKCompat16.dylib` to their launch and has okctl catch them |

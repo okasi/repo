@@ -81,6 +81,7 @@ static inline NSDictionary *OKDefaults(void) {
         @"magsafeAnimation": @2,        // MagSafe charging ring: 0 off, 1 wireless (Qi) only, 2 every charger
         @"skipLockScreen": @NO,         // wake straight to the Home Screen
         @"classicLock": @NO,            // the iOS 6 Lock Screen, with slide to unlock
+        @"homeTorch": @NO,              // hold Home on the Lock Screen for the flashlight
         @"autoLowPower": @NO,           // Low Power Mode after 5 min idle / 30 s locked, off when used again
         @"cleanAppCaches": @YES,
         @"cleanLogs": @YES,

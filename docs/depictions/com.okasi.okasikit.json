@@ -65,7 +65,7 @@
     {
      "class": "DepictionTableTextView",
      "title": "Version",
-     "text": "1.6.12"
+     "text": "1.6.13"
     },
     {
      "class": "DepictionTableTextView",
@@ -88,6 +88,15 @@
    "tabname": "Changelog",
    "class": "DepictionStackView",
    "views": [
+    {
+     "class": "DepictionSubheaderView",
+     "title": "1.6.13",
+     "useBoldText": true
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "- New: Hold Home for Flashlight (Lock Screen page, off by default). Hold the Home button on the Lock Screen and the flashlight stays on until you let go. While this is on, holding Home there doesn't open Siri, and Touch ID unlocks when you let go of the button instead of while you press it."
+    },
     {
      "class": "DepictionSubheaderView",
      "title": "1.6.12",

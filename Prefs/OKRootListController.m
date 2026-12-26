@@ -193,7 +193,7 @@ static NSString *OKBytes(unsigned long long b) {
         if (!OKBool(p, @"themingEnabled") || !t.count) return @"Off";
         return OKThemeDisplayName(t[0]);
     }
-    if ([sid isEqual:@"lockscreen"]) return OKBool(p, @"skipLockScreen") ? @"Skipped" : OKBool(p, @"classicLock") ? @"iOS 6" : @"Off";
+    if ([sid isEqual:@"lockscreen"]) return OKBool(p, @"skipLockScreen") ? @"Skipped" : OKBool(p, @"classicLock") ? @"iOS 6" : OKBool(p, @"homeTorch") ? @"On" : @"Off";
     if ([sid isEqual:@"notifications"]) return OKBool(p, @"bannerTint") ? @"Tinted" : @"Off";
     if ([sid isEqual:@"controlcenter"]) return OKBool(p, @"ccWifiOff") || OKBool(p, @"ccBluetoothOff") ? @"On" : @"Off";
     if ([sid isEqual:@"battery"]) {
@@ -411,7 +411,7 @@ static long OKLimitStep(float v) { return MIN(100, MAX(50, lroundf(v / 5) * 5));
     if (feat) {
         NSDictionary *need = @{ @"animSpeed": @"speed", @"animNoFlyIn": @"flyIn", @"animNoJiggle": @"jiggle", @"tvLock": @"tvLock",
                                 @"popOutButtons": @"popOut", @"keepAliveEnabled": @"keepAlive", @"bannerTint": @"banners",
-                                @"bannerBorder": @"banners", @"bannerTintStrength": @"banners", @"ccWifiOff": @"ccWifi", @"ccBluetoothOff": @"ccBluetooth", @"themingEnabled": @"themes", @"chargeSound": @"chargeSound", @"magsafeAnimation": @"magsafe", @"skipLockScreen": @"skipLock", @"classicLock": @"classicLock", @"autoLowPower": @"autoLowPower", @"compatMissingAPIs": @"compat" };
+                                @"bannerBorder": @"banners", @"bannerTintStrength": @"banners", @"ccWifiOff": @"ccWifi", @"ccBluetoothOff": @"ccBluetooth", @"themingEnabled": @"themes", @"chargeSound": @"chargeSound", @"magsafeAnimation": @"magsafe", @"skipLockScreen": @"skipLock", @"classicLock": @"classicLock", @"homeTorch": @"homeTorch", @"autoLowPower": @"autoLowPower", @"compatMissingAPIs": @"compat" };
         NSMutableArray *missing = [NSMutableArray array];
         for (PSSpecifier *s in specs) {
             NSString *f = need[[s propertyForKey:@"key"] ?: @""];
