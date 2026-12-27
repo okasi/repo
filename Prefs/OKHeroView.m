@@ -1,4 +1,4 @@
-// The header at the top of Settings → OkasiKit: an aurora card with the logo,
+// The header at the top of Settings → OkasiKit: a plain black card with the
 // terminal-style name, version and a live row of what's switched on.
 #import "OKHeroView.h"
 #import "OKUI.h"
@@ -14,11 +14,7 @@ static UIFont *OKRounded(CGFloat size, UIFontWeight weight) {
 
 @implementation OKHeroView {
     UIView *_card;
-    CAGradientLayer *_bg;
-    NSArray<CAGradientLayer *> *_glows;
-    UIImageView *_logo;
-    UIView *_logoGlow;
-    UIView *_wordmark;   // black terminal pill: ">okasi_kit" plus a blinking cursor
+    UIView *_wordmark;   // ">okasi_kit" plus a blinking cursor
     UIView *_cursor;
     UILabel *_title, *_tagline, *_version;
     UIView *_chipBox;
@@ -28,6 +24,7 @@ static UIFont *OKRounded(CGFloat size, UIFontWeight weight) {
     if (!(self = [super initWithFrame:frame])) return nil;
 
     _card = [UIView new];
+    _card.backgroundColor = OKHex(0x0B0B0D);
     _card.layer.cornerRadius = 28;
     if (@available(iOS 13.0, *)) _card.layer.cornerCurve = kCACornerCurveContinuous;
     _card.layer.masksToBounds = YES;
@@ -35,49 +32,12 @@ static UIFont *OKRounded(CGFloat size, UIFontWeight weight) {
     _card.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.10].CGColor;
     [self addSubview:_card];
 
-    _bg = [CAGradientLayer layer];
-    _bg.colors = @[ (id)OKHex(0x140F3A).CGColor, (id)OKHex(0x2C1A7A).CGColor, (id)OKHex(0x6A23A6).CGColor, (id)OKHex(0xB42F7A).CGColor ];
-    _bg.locations = @[ @0, @0.38, @0.72, @1 ];
-    _bg.startPoint = CGPointMake(0, 0);
-    _bg.endPoint = CGPointMake(1, 1);
-    [_card.layer addSublayer:_bg];
-
-    // Soft drifting light blobs ("aurora").
-    NSMutableArray *glows = [NSMutableArray array];
-    for (NSNumber *c in @[ @0x7B5CFF, @0xFF5C8F, @0x3FD0FF ]) {
-        CAGradientLayer *g = [CAGradientLayer layer];
-        g.type = kCAGradientLayerRadial;
-        UIColor *col = OKHex(c.unsignedIntValue);
-        g.colors = @[ (id)[col colorWithAlphaComponent:0.55].CGColor, (id)[col colorWithAlphaComponent:0].CGColor ];
-        g.startPoint = CGPointMake(0.5, 0.5);
-        g.endPoint = CGPointMake(1, 1);
-        g.compositingFilter = @"screenBlendMode";
-        [_card.layer addSublayer:g];
-        [glows addObject:g];
-    }
-    _glows = glows;
-
-    _logoGlow = [UIView new];
-    _logoGlow.layer.shadowColor = OKHex(0x4ADE80).CGColor;
-    _logoGlow.layer.shadowOpacity = 0.75;
-    _logoGlow.layer.shadowRadius = 22;
-    _logoGlow.layer.shadowOffset = CGSizeMake(0, 6);
-    [_card addSubview:_logoGlow];
-
-    _logo = [[UIImageView alloc] initWithImage:OKLogoImage(84)];
-    [_logoGlow addSubview:_logo];
-
     _wordmark = [UIView new];
-    _wordmark.backgroundColor = UIColor.blackColor;
-    _wordmark.layer.cornerRadius = 12;
-    if (@available(iOS 13.0, *)) _wordmark.layer.cornerCurve = kCACornerCurveContinuous;
-    _wordmark.layer.borderWidth = 1;
-    _wordmark.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.12].CGColor;
     [_card addSubview:_wordmark];
 
     _title = [UILabel new];
     _title.text = @">okasi_kit";
-    _title.font = [UIFont monospacedSystemFontOfSize:24 weight:UIFontWeightBold];
+    _title.font = [UIFont monospacedSystemFontOfSize:32 weight:UIFontWeightBold];
     _title.textColor = OKHex(0x4ADE80);
     _title.textAlignment = NSTextAlignmentCenter;
     _title.accessibilityLabel = @"OkasiKit";
@@ -171,7 +131,7 @@ static UIFont *OKRounded(CGFloat size, UIFontWeight weight) {
 - (CGFloat)heightForWidth:(CGFloat)width {
     CGFloat inner = width - 2 * 16 - 2 * 18;
     CGFloat chips = [self layoutChipsInWidth:inner];
-    return 8 + 26 + 84 + 16 + 40 + 2 + 20 + (chips ? 18 + chips : 0) + 24 + 12;
+    return 8 + 40 + 44 + 6 + 20 + (chips ? 18 + chips : 0) + 24 + 12;
 }
 
 - (void)layoutSubviews {
@@ -179,31 +139,17 @@ static UIFont *OKRounded(CGFloat size, UIFontWeight weight) {
     CGFloat W = self.bounds.size.width;
     CGRect card = CGRectMake(16, 8, W - 32, self.bounds.size.height - 8 - 12);
     _card.frame = card;
-    CGFloat cw = card.size.width, ch = card.size.height;
+    CGFloat cw = card.size.width;
 
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    _bg.frame = _card.bounds;
-    CGFloat d = MAX(cw, ch) * 0.95;
-    CGPoint centres[] = { CGPointMake(cw * 0.12, ch * 0.10), CGPointMake(cw * 0.92, ch * 0.85), CGPointMake(cw * 0.85, ch * 0.05) };
-    for (NSUInteger i = 0; i < _glows.count; i++) {
-        _glows[i].bounds = CGRectMake(0, 0, d * (i == 2 ? 0.6 : 1), d * (i == 2 ? 0.6 : 1));
-        _glows[i].position = centres[i];
-    }
-    [CATransaction commit];
-
-    CGFloat y = 26;
-    _logoGlow.frame = CGRectMake((cw - 84) / 2, y, 84, 84);
-    _logo.frame = _logoGlow.bounds;
-    y += 84 + 16;
-    // Pill sized to the text plus a block cursor; the cursor is a view so it can blink.
+    CGFloat y = 40;
+    // The text plus a block cursor; the cursor is a view so it can blink.
     [_title sizeToFit];
     CGFloat tw = _title.bounds.size.width, th = _title.bounds.size.height, cur = ceil(th * 0.50);
-    CGFloat pw = 16 + tw + 4 + cur + 16;
-    _wordmark.frame = CGRectMake((cw - pw) / 2, y, pw, 40);
-    _title.frame = CGRectMake(16, (40 - th) / 2, tw, th);
-    _cursor.frame = CGRectMake(16 + tw + 4, (40 - th) / 2 + th * 0.12, cur, th * 0.76);
-    y += 40 + 2;
+    CGFloat pw = tw + 5 + cur;
+    _wordmark.frame = CGRectMake((cw - pw) / 2, y, pw, 44);
+    _title.frame = CGRectMake(0, (44 - th) / 2, tw, th);
+    _cursor.frame = CGRectMake(tw + 5, (44 - th) / 2 + th * 0.12, cur, th * 0.76);
+    y += 44 + 6;
     _tagline.frame = CGRectMake(12, y, cw - 24, 20);
     y += 20;
 
@@ -219,29 +165,7 @@ static UIFont *OKRounded(CGFloat size, UIFontWeight weight) {
 }
 
 - (void)startAnimating {
-    if (UIAccessibilityIsReduceMotionEnabled() || [_glows.firstObject animationForKey:@"drift"]) return;
-    CGFloat cw = _card.bounds.size.width, ch = _card.bounds.size.height;
-    if (cw < 1) return;
-    CGPoint to[] = { CGPointMake(cw * 0.45, ch * 0.35), CGPointMake(cw * 0.55, ch * 0.70), CGPointMake(cw * 0.30, ch * 0.20) };
-    double dur[] = { 9, 11, 13 };
-    for (NSUInteger i = 0; i < _glows.count; i++) {
-        CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"position"];
-        a.toValue = [NSValue valueWithCGPoint:to[i]];
-        a.duration = dur[i];
-        a.autoreverses = YES;
-        a.repeatCount = HUGE_VALF;
-        a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-        [_glows[i] addAnimation:a forKey:@"drift"];
-    }
-    CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"shadowOpacity"];
-    pulse.fromValue = @0.45;
-    pulse.toValue = @0.85;
-    pulse.duration = 2.6;
-    pulse.autoreverses = YES;
-    pulse.repeatCount = HUGE_VALF;
-    pulse.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-    [_logoGlow.layer addAnimation:pulse forKey:@"pulse"];
-
+    if (UIAccessibilityIsReduceMotionEnabled() || [_cursor.layer animationForKey:@"blink"]) return;
     CAKeyframeAnimation *blink = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
     blink.values = @[ @1, @0 ];
     blink.keyTimes = @[ @0, @0.5 ];
@@ -253,7 +177,7 @@ static UIFont *OKRounded(CGFloat size, UIFontWeight weight) {
 
 - (void)didMoveToWindow {
     [super didMoveToWindow];
-    if (!self.window) { for (CALayer *g in _glows) [g removeAllAnimations]; [_logoGlow.layer removeAllAnimations]; [_cursor.layer removeAllAnimations]; }
+    if (!self.window) [_cursor.layer removeAllAnimations];
     else [self setNeedsLayout];
 }
 

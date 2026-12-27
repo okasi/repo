@@ -2,12 +2,6 @@
 #include <notify.h>
 #include <spawn.h>
 #import "../Shared/OKPrefs.h"
-#import "../Shared/OKLogo.h"
-
-@interface LSApplicationWorkspace : NSObject
-+ (instancetype)defaultWorkspace;
-- (BOOL)openApplicationWithBundleID:(NSString *)bundleID;
-@end
 
 UIColor *OKHex(UInt32 rgb) {
     return [UIColor colorWithRed:((rgb >> 16) & 0xff) / 255.0 green:((rgb >> 8) & 0xff) / 255.0 blue:(rgb & 0xff) / 255.0 alpha:1];
@@ -37,11 +31,6 @@ UIImage *OKTile(NSString *symbol, UIColor *top, UIColor *bottom, CGFloat size) {
     }];
 }
 
-UIImage *OKLogoImage(CGFloat size) {
-    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(size, size)];
-    return [r imageWithActions:^(UIGraphicsImageRendererContext *rc) { OKLogoDraw(rc.CGContext, size, true); }];
-}
-
 @implementation OKSection
 + (instancetype)title:(NSString *)t subtitle:(NSString *)s symbol:(NSString *)sym color:(UInt32)c color2:(UInt32)c2 plist:(NSString *)p blurb:(NSString *)b {
     OKSection *x = [self new];
@@ -60,10 +49,6 @@ UIImage *OKLogoImage(CGFloat size) {
     NSString *key = [specifier propertyForKey:@"key"];
     if (key.length) OKWriteSetting(key, value);
     notify_post(OK_NOTIFY_APPLY);
-}
-
-- (void)openMuffinStore {
-    [[NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace] openApplicationWithBundleID:@"com.okasi.okasikit.muffinstore"];
 }
 
 - (void)openSource {

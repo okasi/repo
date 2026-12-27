@@ -1,1 +1,1 @@
-{ Filter = { Executables = ( "SpringBoard", "Preferences", "appstored", "itunesstored", "installd" ); }; }
+{ Filter = { Executables = ( "SpringBoard", "Preferences", "appstored", "itunesstored", "installd", "AppStore" ); }; }

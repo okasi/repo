@@ -131,7 +131,7 @@ static NSString *OKBytes(unsigned long long b) {
     }
 
     PSSpecifier *about = [PSSpecifier groupSpecifierWithName:nil];
-    [about setProperty:[NSString stringWithFormat:@"OkasiKit %s by okasi · GPL-3.0\n\nAntiDarkSword by EolnMsuk · ios-hotspot-vpn-keepalive by maliv2 · MuffinStore by mineek · version spoof idea from appstoretroller · service list from flylarb/iOS-Performance-Tweaks · Containers inspired by Crane (opa334) · Animations, Keep Running, Notifications, Control Center, Battery and Clean Up are OkasiKit's own takes on Speedster, TVLock, PopOutButtons, Immortalizer, Velvet, RealCC, ChargeLimiter, MagSafe Enabler and iCleaner.", OK_VERSION] forKey:@"footerText"];
+    [about setProperty:[NSString stringWithFormat:@"OkasiKit %s by okasi · GPL-3.0\n\nAntiDarkSword by EolnMsuk · ios-hotspot-vpn-keepalive by maliv2 · version list and version spoof ideas from MuffinStore and appstoretroller (mineek) · service list from flylarb/iOS-Performance-Tweaks · Containers inspired by Crane (opa334) · Animations, Keep Running, Notifications, Control Center, Battery and Clean Up are OkasiKit's own takes on Speedster, TVLock, PopOutButtons, Immortalizer, Velvet, RealCC, ChargeLimiter, MagSafe Enabler and iCleaner.", OK_VERSION] forKey:@"footerText"];
     [about setProperty:@1 forKey:@"footerAlignment"];
     [specs addObject:about];
 

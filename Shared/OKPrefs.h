@@ -47,7 +47,7 @@ static inline NSDictionary *OKDefaults(void) {
         @"hideOTABadge": @YES,
         @"blockOTA": @YES,
         @"perfEnabled": @NO,
-        @"storeSpoofMode": @1,          // 0 off, 1 MuffinStore downloads, 2 all purchases
+        @"storeSpoofMode": @1,          // 0 off, 1 downloads from the Versions list, 2 all purchases
         @"storeSpoofVersion": @"27.2",
         @"allowNewerApps": @YES,
         @"spoofVersionInApps": @YES,

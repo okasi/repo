@@ -8,7 +8,7 @@ export TARGET ARCHS THEOS_PACKAGE_SCHEME
 
 include $(THEOS)/makefiles/common.mk
 
-SUBPROJECTS = Tweaks/OKSystem Tweaks/OKContainers Tweaks/OKApp Tweaks/OKExtensions Tweaks/OKPatches Prefs Tools/okctl Tools/hotspot Tools/launcher vendor/MuffinStore
+SUBPROJECTS = Tweaks/OKSystem Tweaks/OKContainers Tweaks/OKApp Tweaks/OKExtensions Tweaks/OKPatches Prefs Tools/okctl Tools/hotspot Tools/launcher
 include $(THEOS_MAKE_PATH)/aggregate.mk
 
 HS := vendor/hotspot-vpn-keepalive/phone

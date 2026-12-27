@@ -56,7 +56,7 @@
     },
     {
      "class": "DepictionMarkdownView",
-     "markdown": "**OkasiKit** bundles several jailbreak tools in one package, with one Settings pane for all of it: **Settings → OkasiKit**.\n\n**Security:** AntiDarkSword exploit mitigation for WebKit and iMessage (vendored, GPL-3.0).\n\n**Personal Hotspot:** keeps the hotspot and the phone awake, stops locked iPhone/iPad clients from dropping off, and routes hotspot clients through the phone's VPN app (from ios-hotspot-vpn-keepalive).\n\n**Remote Access:** runs Tailscale on the phone, set up from the pane with no computer. Reach the phone, and every device on its hotspot (printers, cameras, gadgets) at its 172.20.10.x address, from your other Tailscale devices.\n\n**Software Update:** hides the update badge on Settings and stops the OTA update daemons.\n\n**Performance:** optionally stops background diagnostics and indexing services. A reboot restores them.\n\n**Newer-iOS apps:** MuffinStore (downloads any App Store version) with an iOS version spoof on its purchases, plus an installd bypass that lets apps that require a newer iOS install. On iOS 16, OkasiKit also adds many of the iOS 17 and 18 features such apps need, so more of them start and run. How well one runs depends on what it uses.\n\n**Containers:** long-press an App Store app's icon → Containers to keep several separate copies of its data and switch between them.\n\n**Keep Running:** long-press an app → Keep Running, and it never suspends, even with the phone locked.\n\n**Animations:** faster SpringBoard and in-app animations (up to 2.5×), no unlock icon fly-in, calm editing jiggle, an old-TV lock animation and iOS 26-style button pop-outs.\n\n**Themes:** Anemone and SnowBoard icon themes (like Solid Glass) on the Home Screen, dock, folders, App Library and app switcher, switched live with no respring. Theme packages that need Anemone install as usual.\n\n**Notifications:** banners and Lock Screen notifications tinted with their app's colour.\n\n**Lock Screen:** bring back the iOS 6 Lock Screen with slide to unlock, or skip it, so the side or Home button goes straight to the Home Screen (a passcode, if set, is still required).\n\n**Control Center:** the Wi-Fi and Bluetooth buttons turn the radios fully off instead of until tomorrow (iOS 15–17).\n\n**Battery:** pause charging at a level you choose, or never let iOS pause it (wired or wireless/Qi); the MagSafe charging ring on any iPhone; turn off the charging chime.\n\n**Clean Up:** clear app caches, crash logs, downloaded packages and old temporary files in one tap.\n\n**Security Fixes:** three bugs Apple fixed only in newer iOS and never in iOS 16 (Brotli decoding, TLS certificate checks and backups) are patched, each with its own switch on the Recommended page.\n\nThe new sections are OkasiKit's own implementations of the ideas behind Immortalizer, Speedster, TVLock, PopOutButtons, Velvet, RealCC, ChargeLimiter and iCleaner. Solid Glass and SFSymbols are linked from the Recommended page.\n\nRequires a rootless jailbreak (Dopamine, palera1n rootless). Tested on iPhone 8, iOS 16.7.15, Dopamine 2; checked against iPadOS 18.7.12 for palera1n. A feature whose iOS internals changed turns itself off instead of crashing.",
+     "markdown": "**OkasiKit** bundles several jailbreak tools in one package, with one Settings pane for all of it: **Settings → OkasiKit**.\n\n**Security:** AntiDarkSword exploit mitigation for WebKit and iMessage (vendored, GPL-3.0).\n\n**Personal Hotspot:** keeps the hotspot and the phone awake, stops locked iPhone/iPad clients from dropping off, and routes hotspot clients through the phone's VPN app (from ios-hotspot-vpn-keepalive).\n\n**Remote Access:** runs Tailscale on the phone, set up from the pane with no computer. Reach the phone, and every device on its hotspot (printers, cameras, gadgets) at its 172.20.10.x address, from your other Tailscale devices.\n\n**Software Update:** hides the update badge on Settings and stops the OTA update daemons.\n\n**Performance:** optionally stops background diagnostics and indexing services. A reboot restores them.\n\n**Newer-iOS apps:** download any version of an app from its App Store page, with an iOS version spoof so Apple offers newer builds, plus an installd bypass that lets apps that require a newer iOS install. On iOS 16, OkasiKit also adds many of the iOS 17 and 18 features such apps need, so more of them start and run. How well one runs depends on what it uses.\n\n**Containers:** long-press an App Store app's icon → Containers to keep several separate copies of its data and switch between them.\n\n**Keep Running:** long-press an app → Keep Running, and it never suspends, even with the phone locked.\n\n**Animations:** faster SpringBoard and in-app animations (up to 2.5×), no unlock icon fly-in, calm editing jiggle, an old-TV lock animation and iOS 26-style button pop-outs.\n\n**Themes:** Anemone and SnowBoard icon themes (like Solid Glass) on the Home Screen, dock, folders, App Library and app switcher, switched live with no respring. Theme packages that need Anemone install as usual.\n\n**Notifications:** banners and Lock Screen notifications tinted with their app's colour.\n\n**Lock Screen:** bring back the iOS 6 Lock Screen with slide to unlock, or skip it, so the side or Home button goes straight to the Home Screen (a passcode, if set, is still required).\n\n**Control Center:** the Wi-Fi and Bluetooth buttons turn the radios fully off instead of until tomorrow (iOS 15–17).\n\n**Battery:** pause charging at a level you choose, or never let iOS pause it (wired or wireless/Qi); the MagSafe charging ring on any iPhone; turn off the charging chime.\n\n**Clean Up:** clear app caches, crash logs, downloaded packages and old temporary files in one tap.\n\n**Security Fixes:** three bugs Apple fixed only in newer iOS and never in iOS 16 (Brotli decoding, TLS certificate checks and backups) are patched, each with its own switch on the Recommended page.\n\nThe new sections are OkasiKit's own implementations of the ideas behind Immortalizer, Speedster, TVLock, PopOutButtons, Velvet, RealCC, ChargeLimiter and iCleaner. Solid Glass and SFSymbols are linked from the Recommended page.\n\nRequires a rootless jailbreak (Dopamine, palera1n rootless). Tested on iPhone 8, iOS 16.7.15, Dopamine 2; checked against iPadOS 18.7.12 for palera1n. A feature whose iOS internals changed turns itself off instead of crashing.",
      "useSpacing": true
     },
     {
@@ -65,7 +65,7 @@
     {
      "class": "DepictionTableTextView",
      "title": "Version",
-     "text": "1.6.13"
+     "text": "1.6.14"
     },
     {
      "class": "DepictionTableTextView",
@@ -88,6 +88,15 @@
    "tabname": "Changelog",
    "class": "DepictionStackView",
    "views": [
+    {
+     "class": "DepictionSubheaderView",
+     "title": "1.6.14",
+     "useBoldText": true
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "- New: download any version of an app right in the App Store. Open the app's page, tap the clock at the top right and pick a version. “Newest That Can Open Here” finds the last version this phone can open when the newest one needs iOS 26.\n- Changed: with Spoof For set to All Purchases (Settings → OkasiKit → App Store), the App Store no longer says “Requires iOS …” about apps you can install. The notice stays on apps that can't open here.\n- Removed: the separate MuffinStore app. The App Store does its job now.\n- Changed: the top of the OkasiKit pane in Settings is now plain black with just the `>okasi_kit` name. The square icon and the purple gradient are gone."
+    },
     {
      "class": "DepictionSubheaderView",
      "title": "1.6.13",
@@ -429,7 +438,7 @@
    "views": [
     {
      "class": "DepictionMarkdownView",
-     "markdown": "- AntiDarkSword by EolnMsuk (GPL-3.0)\n- ios-hotspot-vpn-keepalive by Muhammet Ali Aydın (MIT)\n- MuffinStore by mineek (GPL-3.0)\n- App Store version spoof idea: mineek/appstoretroller\n- Service list: flylarb/iOS-Performance-Tweaks\n- Containers: inspired by Crane by opa334 (independent implementation)"
+     "markdown": "- AntiDarkSword by EolnMsuk (GPL-3.0)\n- ios-hotspot-vpn-keepalive by Muhammet Ali Aydın (MIT)\n- App Store version list and version spoof ideas: MuffinStore and appstoretroller by mineek\n- Service list: flylarb/iOS-Performance-Tweaks\n- Containers: inspired by Crane by opa334 (independent implementation)"
     }
    ]
   }

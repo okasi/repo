@@ -1,5 +1,5 @@
-// The OkasiKit logo, drawn with CoreGraphics only so the same code renders the
-// PNG icons on macOS (scripts/render-icons.c) and the hero logo in Settings.
+// The OkasiKit logo, drawn with CoreGraphics only: scripts/render-icons.c
+// renders the PNG icons from it on macOS.
 //
 // A black tile with a green terminal prompt: ">ok" and a cursor, the
 // same look as the ">okasi_kit" wordmark. The letters are strokes, not a font,

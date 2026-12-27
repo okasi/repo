@@ -1,7 +1,7 @@
 // OKSystem: the in-process parts of OkasiKit.
 //   SpringBoard  - "Containers" long-press menu, hide the Settings OTA badge
 //   Preferences  - hide the Software Update badge / banner
-//   appstored, itunesstored - report a newer iOS version on App Store purchases
+//   appstored, itunesstored - report a newer iOS version on App Store purchases (Store.x: the App Store itself)
 //   installd     - accept apps whose MinimumOSVersion is newer than this iOS
 
 #import <UIKit/UIKit.h>
@@ -11,6 +11,7 @@
 #import <objc/runtime.h>
 #import "../../Shared/OKContainersState.h"
 #import "../../Shared/OKHook.h"
+#import "Store.h"
 
 static os_log_t gLog;
 static NSDictionary *gPrefs;
@@ -307,31 +308,25 @@ static NSArray *OKFilterFollowUps(NSArray *items) {
 
 #pragma mark - appstored
 
-// The App Store buys through appstored, MuffinStore through itunesstored. MuffinStore's purchases
-// carry "trolled=1" in their buy parameters; the body can be a form or a property list.
-static BOOL OKShouldSpoof(NSURLRequest *req) {
-    NSInteger mode = OKInt(gPrefs, @"storeSpoofMode");
-    if (mode == 0 || ![req.URL.absoluteString containsString:@"buyProduct"]) return NO;
-    if (mode == 2) return YES;
-    NSData *body = req.HTTPBody;
-    return body && [body rangeOfData:[@"trolled" dataUsingEncoding:NSUTF8StringEncoding] options:0 range:NSMakeRange(0, body.length)].location != NSNotFound;
-}
-
-static NSString *OKSpoofUA(NSString *ua) {
-    // Some keyboards only offer a decimal comma.
-    NSString *v = [[gPrefs[@"storeSpoofVersion"] description] stringByReplacingOccurrencesOfString:@"," withString:@"."];
-    if ([v rangeOfString:@"^[0-9]+(\\.[0-9]+)*$" options:NSRegularExpressionSearch].location == NSNotFound) v = OKDefaults()[@"storeSpoofVersion"];
-    return [ua stringByReplacingOccurrencesOfString:@"iOS/[0-9.]+ " withString:[NSString stringWithFormat:@"iOS/%@ ", v] options:NSRegularExpressionSearch range:NSMakeRange(0, ua.length)];
+// The iOS version to report for this request, or nil to leave it alone. Downloads from the Versions list
+// (Store.x) name theirs in a header; other purchases are only touched with "All Purchases".
+static NSString *OKReportFor(NSURLRequest *req) {
+    NSString *chosen = [req valueForHTTPHeaderField:OK_STORE_HEADER];
+    if (chosen.length) return chosen;
+    if (OKInt(gPrefs, @"storeSpoofMode") != 2 || ![req.URL.absoluteString containsString:@"buyProduct"]) return nil;
+    return OKStoreVersion(gPrefs);
 }
 
 static NSURLRequest *OKRewrite(NSURLRequest *req) {
-    if (!OKShouldSpoof(req)) return req;
+    NSString *version = OKReportFor(req);
+    if (!version) return req;
     NSMutableURLRequest *m = [req mutableCopy];
+    [m setValue:nil forHTTPHeaderField:OK_STORE_HEADER];
     NSString *ua = [m valueForHTTPHeaderField:@"User-Agent"];
     if (ua) {
-        NSString *spoofed = OKSpoofUA(ua);
+        NSString *spoofed = [ua stringByReplacingOccurrencesOfString:@"iOS/[0-9.]+ " withString:[NSString stringWithFormat:@"iOS/%@ ", version] options:NSRegularExpressionSearch range:NSMakeRange(0, ua.length)];
         [m setValue:spoofed forHTTPHeaderField:@"User-Agent"];
-        os_log(gLog, "buyProduct UA %{public}@ -> %{public}@", ua, spoofed);
+        os_log(gLog, "%{public}@ UA %{public}@ -> %{public}@", req.URL.lastPathComponent, ua, spoofed);
     }
     return m;
 }

@@ -8,23 +8,15 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>MuffinStore downloads any version of an App Store app, including builds made for newer iOS.</string>
+			<string>In the App Store, open an app's page and tap the clock at the top right to download any version of it.</string>
 			<key>label</key>
-			<string>Download</string>
-		</dict>
-		<dict>
-			<key>action</key>
-			<string>openMuffinStore</string>
-			<key>cell</key>
-			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>Open MuffinStore</string>
+			<string>Versions</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Purchases tell Apple this phone runs the iOS version below, so Apple offers builds that need it. With “All Purchases” the App Store itself gives you the newest build, also when it updates apps you have. Its “Requires iOS” notice stays, but Get works.</string>
+			<string>Downloads tell Apple this phone runs the iOS version below, so Apple offers builds that need it. With “All Purchases” the App Store's own Get and Update buttons do that too, and the “Requires iOS” notice only stays on apps that can't open here at all.</string>
 			<key>label</key>
 			<string>Spoof</string>
 		</dict>
@@ -44,13 +36,13 @@
 			<key>shortTitles</key>
 			<array>
 				<string>Off</string>
-				<string>MuffinStore</string>
+				<string>Versions</string>
 				<string>All</string>
 			</array>
 			<key>validTitles</key>
 			<array>
 				<string>Off</string>
-				<string>MuffinStore</string>
+				<string>Versions List Only</string>
 				<string>All Purchases</string>
 			</array>
 			<key>validValues</key>
