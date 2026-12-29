@@ -43,7 +43,13 @@ def pump(a, b):
         pass
 
 def connect(host, port):
-    return socket.create_connection((host, port), 15)
+    # OkasiKit: not to this phone itself, whose local ports aren't meant for hotspot clients. A connection
+    # to one of its own addresses is the one whose two ends have the same.
+    r = socket.create_connection((host, port), 15)
+    if r.getsockname()[0] == r.getpeername()[0]:
+        r.close()
+        raise PermissionError('own address')
+    return r
 
 def socks5(c):
     n = recvn(c, 1)[0]

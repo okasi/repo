@@ -1,20 +1,20 @@
 Package: com.okasi.okasikit
-Version: 1.6.14
+Version: 1.7
 Architecture: iphoneos-arm64
 Maintainer: okasi
-Installed-Size: 44112
+Installed-Size: 47544
 Depends: firmware (>= 15.0), mobilesubstrate, preferenceloader, com.opa334.altlist, python3
 Conflicts: com.eolnmsuk.antidarksword, dev.mineek.appstoretroller
 Replaces: com.eolnmsuk.antidarksword
 Provides: com.eolnmsuk.antidarksword, com.anemonetheming.anemone (= 3.0)
-Filename: debs/com.okasi.okasikit_1.6.14_iphoneos-arm64.deb
-Size: 16247410
-MD5sum: 9d5f6a6ce8993da9af21a095f6bfc8e7
-SHA1: db85982811c767d0eb1498aa2e01bf13f19c632d
-SHA256: 91aea7deb7da033b1f4d10fda01d81028e98bd31a412ef1b694c9f276be48cb7
+Filename: debs/com.okasi.okasikit_1.7_iphoneos-arm64.deb
+Size: 10775382
+MD5sum: 69fd51bb61823926f8fdd0e254a50034
+SHA1: 549500bb8904771d0bd886965e26607be591fe1b
+SHA256: 71377cad088ff196d32cf1fac8d4e150fbeeceb62048c48ce87018d6aa93d6fd
 Section: Tweaks
 Homepage: https://github.com/okasi/repo
-Description: AntiDarkSword exploit mitigation, Personal Hotspot keep-awake and VPN sharing, Tailscale remote access to the phone and its hotspot devices, OTA blocking, newer-iOS App Store apps, per-app data containers, keep-running apps, faster animations with TV lock and button pop-outs, Anemone-compatible icon themes, app-coloured notifications, the iOS 6 Lock Screen, real Control Center Wi-Fi/Bluetooth off, a charge limit, never-pause charging, the MagSafe charging ring and silent charging, background-service trimming, clean up, security fixes for iOS bugs Apple never patched, and iOS 17/18 apps that start on iOS 16, in one package.
+Description: Exploit mitigation for WebKit and iMessage, Personal Hotspot keep-awake and VPN sharing, Tailscale remote access to the phone and its hotspot devices, OTA blocking, newer-iOS App Store apps, per-app data containers, keep-running apps, faster animations with TV lock and button pop-outs, Anemone-compatible icon themes, app-coloured notifications, the iOS 6 look, iOS 27 emoji, Private DNS with ad blocking, a web dashboard, battery history, real Control Center Wi-Fi/Bluetooth off, a charge limit, never-pause charging, the MagSafe charging ring and silent charging, background-service trimming, clean up, security fixes for iOS bugs Apple never patched, and iOS 17/18 apps that start on iOS 16, in one package.
 Author: okasi
 Depiction: https://okasi.github.io/repo/depictions/com.okasi.okasikit.html
 Icon: https://okasi.github.io/repo/CydiaIcon.png

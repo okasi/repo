@@ -35,6 +35,9 @@ extension UIListContentConfiguration.ImageProperties {   // iOS 16 has these und
 extension UIViewController {
   public func registerForTraitChanges(_ t: [any UITraitDefinition.Type], action: Selector) -> any UITraitChangeRegistration {
     unsafeBitCast(okRegisterAction(self, okNames(t), self, action).takeUnretainedValue(), to: (any UITraitChangeRegistration).self) } }
+extension UIView {
+  public func registerForTraitChanges(_ t: [any UITraitDefinition.Type], action: Selector) -> any UITraitChangeRegistration {
+    unsafeBitCast(okRegisterAction(self, okNames(t), self, action).takeUnretainedValue(), to: (any UITraitChangeRegistration).self) } }
 
 // MARK: SwiftUI and widgets
 public struct LiftHoverEffect: CustomHoverEffect { }

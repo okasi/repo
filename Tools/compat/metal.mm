@@ -307,6 +307,10 @@ static dispatch_data_t relabel(NSData *in) {
     const uint8_t *b = (const uint8_t *)in.bytes; size_t n = in.length;
     if (n < 88 || memcmp(b, "MTLB", 4)) return nil;
     uint64_t list = get<uint64_t>(b + 24), code = get<uint64_t>(b + 72); size_t codeSize = get<uint64_t>(b + 80); if (code > n || codeSize > n - code || code < 4 || list > code - 4) return nil;
+    bool newer = false;   // most need nothing, and rebuilding a large one takes a quarter of a second
+    for (size_t q = list; q + 14 <= code && !newer; q++)
+        if (b[q] == 'V' && !memcmp(b + q, "VERS\x08\0", 6)) { uint16_t v[2] = { get<uint16_t>(b + q + 10), get<uint16_t>(b + q + 12) }; newer = v[0] > kVersion[2] || (v[0] == kVersion[2] && v[1] > kVersion[3]); }
+    if (!newer) return nil;
     Bytes head(b, b + code), body; std::map<uint64_t, std::pair<uint64_t, uint64_t>> done; bool changed = false;   // done: old place, new place and length
     size_t o = list + 4;
     for (uint32_t i = 0, count = get<uint32_t>(b + list); i < count; i++) {   // each function: its size, then tags with a name and a length

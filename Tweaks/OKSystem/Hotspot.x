@@ -36,6 +36,7 @@ static void HSSet(const char *name, uint64_t v) {
     int t = HSToken(name);
     if (t < 0) return;
     notify_set_state(t, v);
+    notify_post(name);   // the guard looks at once
     os_log(OS_LOG_DEFAULT, "OkasiKit hotspot: %{public}s = %llu", name, v);
 }
 

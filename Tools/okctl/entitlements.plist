@@ -30,5 +30,17 @@
 	<true/>
 	<key>com.apple.private.powersource-write-all</key>
 	<true/>
+	<key>com.apple.private.necp.policies</key>
+	<true/>
+	<key>com.apple.private.necp.match</key>
+	<true/>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>*</string>
+	</array>
+	<key>com.apple.private.networkextension.configuration</key>
+	<string>super</string>
+	<key>com.apple.runningboard.process-state</key>
+	<true/>
 </dict>
 </plist>

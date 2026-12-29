@@ -8,6 +8,42 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
+			<string>Adds a button to the app switcher that closes every app at once. Apps that are playing sound and your Keep Running apps stay open. Closed apps open slower the next time, so it helps most when a heavy app needs the memory.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>closeAll</string>
+			<key>label</key>
+			<string>Close All in App Switcher</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>iOS moves the seconds hand on the Clock icon ten times a second and redraws the whole screen each time. Once a second saves battery while a Home Screen page with the Clock icon is showing.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>clockTick</string>
+			<key>label</key>
+			<string>Clock Ticks Every Second</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
 			<string>Stops background diagnostics and indexing (from flylarb/iOS-Performance-Tweaks). Nothing is changed permanently: a reboot or turning this off restores everything.</string>
 		</dict>
 		<dict>
@@ -26,9 +62,27 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
+			<string>Turning Siri off in iOS leaves its services running. This stops them too. Dictation and “Hey Siri” stop working, and so can speech recognition in apps that use Apple’s. Shortcuts, VoiceOver and spoken directions keep working. Turning this off puts Siri and Dictation back as they were.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>siriOff</string>
+			<key>label</key>
+			<string>Turn Off Siri Completely</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
 			<string>Turn off a service here to keep it running while trimming is on.</string>
 			<key>label</key>
-			<string>Services</string>
+			<string>Trimmed Services</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -137,6 +191,170 @@
 			<string>perf.com.apple.suggestd</string>
 			<key>label</key>
 			<string>Siri suggestions</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>perf.com.apple.intelligenceplatformd</string>
+			<key>label</key>
+			<string>On-device learning</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Each switch stops that feature’s services; turning it off, or a reboot, brings them back. Wallet includes Apple Pay. Without the Find My network this iPhone can’t be found while it’s offline, and AirTags don’t update. Without app predictions, Home Screen suggestions and Smart Stacks stop learning.</string>
+			<key>label</key>
+			<string>Stop What You Don’t Use</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>stop.watch</string>
+			<key>label</key>
+			<string>Apple Watch</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>stop.home</string>
+			<key>label</key>
+			<string>Home</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>stop.games</string>
+			<key>label</key>
+			<string>Game Center</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>stop.news</string>
+			<key>label</key>
+			<string>News, Tips &amp; Sports</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>stop.fitness</string>
+			<key>label</key>
+			<string>Fitness</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>stop.wallet</string>
+			<key>label</key>
+			<string>Wallet &amp; Apple Pay</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>stop.printing</string>
+			<key>label</key>
+			<string>Printing</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>stop.carplay</string>
+			<key>label</key>
+			<string>CarPlay</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>stop.findnetwork</string>
+			<key>label</key>
+			<string>Find My Network</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>stop.predictions</string>
+			<key>label</key>
+			<string>App Predictions</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>stop.ads</string>
+			<key>label</key>
+			<string>Apple’s Ads &amp; Attribution</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>stop.reports</string>
+			<key>label</key>
+			<string>Usage Reports</string>
 		</dict>
 	</array>
 </dict>

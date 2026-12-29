@@ -12,11 +12,13 @@
 #import <signal.h>
 
 #import "../ADSLogging.h"
-#import "ADSGames.h"
-#import "ADSUpdateChecker.h"
-#import "ADSDonationController.h"
 #import "../ADSPaths.h"
+#import "../ADSUserAgents.h"
+#import "../../../Shared/OKPrefs.h"
+#include <notify.h>
 
+#include <sys/stat.h>
+#define ADS_PREFS_SUITE @"com.eolnmsuk.antidarkswordprefs"
 #define ADS_NOTIF_SAVED CFSTR("com.eolnmsuk.antidarkswordprefs/saved")
 #define PROC_PIDPATHINFO_MAXSIZE 1024
 
@@ -53,10 +55,29 @@ static inline void ads_cfwrite(NSString *key, id value) {
     CFPreferencesSynchronize(appID, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 }
 
+// Adds "Current" to the list entry for the iOS on this device. 16.7.15 counts as the 16.7.16
+// entry: Safari's own version is the same in both.
+static void ads_mark_current_ios(PSSpecifier *list) {
+    NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
+    NSString *entry = [NSString stringWithFormat:@"%@ (%ld.%ld", UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? @"iPad" : @"iPhone", (long)v.majorVersion, (long)v.minorVersion];
+    NSMutableDictionary *titles = [list.titleDictionary mutableCopy];
+    for (NSString *ua in list.titleDictionary) {
+        NSString *title = titles[ua];
+        if ([title hasPrefix:[entry stringByAppendingString:@"."]] || [title hasPrefix:[entry stringByAppendingString:@")"]])
+            titles[ua] = [title stringByAppendingString:[title containsString:@" - "] ? @", Current" : @" - Current"];
+    }
+    if (titles) list.titleDictionary = titles;
+}
+
 static void ads_set_shared_preference(NSString *key, id value) {
     [ads_defaults() setObject:value forKey:key];
     ads_cfwrite(key, value);
 }
+
+// OkasiKit offers two levels, stored as 2 ("Level 1") and 3 ("Level 2"), so what
+// people had chosen keeps its meaning. The old first level (1, or nothing saved)
+// covered Apple's apps only and is gone; it counts as 2.
+static inline NSInteger ads_level(void) { return MAX(2, [ads_defaults() integerForKey:@"autoProtectLevel"]); }
 
 // One-time migration: re-writes all known preference keys through CFPreferences so that
 // values previously saved under the NSUserDefaults host scope become visible to the tweaks.
@@ -87,7 +108,22 @@ static void ads_migrate_prefs_if_needed(void) {
     [ud synchronize];
 }
 
-static inline void ads_post_notification(void) { CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), ADS_NOTIF_SAVED, NULL, NULL, YES); }
+// Apps read the file itself, which cfprefsd writes up to ten seconds after a change: an app opened in
+// between had the old rules. So write what cfprefsd has now, to the file the tweak would read.
+static void ads_write_file(void) {
+    NSString *path = ADSMobilePreferencesPath();
+    if (![[NSFileManager defaultManager] fileExistsAtPath:path]) path = ADSJailbreakPath(path);
+    if (![[NSFileManager defaultManager] fileExistsAtPath:path]) return;   // the tweak then asks cfprefsd
+    CFStringRef app = (__bridge CFStringRef)ADS_PREFS_SUITE;
+    CFArrayRef keys = CFPreferencesCopyKeyList(app, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (!keys) return;
+    NSDictionary *all = CFBridgingRelease(CFPreferencesCopyMultiple(keys, app, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
+    CFRelease(keys);
+    NSData *data = all.count ? [NSPropertyListSerialization dataWithPropertyList:all format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil] : nil;
+    if ([data writeToFile:path atomically:YES]) chmod(path.fileSystemRepresentation, 0600);
+}
+
+static inline void ads_post_notification(void) { ads_write_file(); CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), ADS_NOTIF_SAVED, NULL, NULL, YES); }
 static inline BOOL ads_is_ios16(void) { return [[NSProcessInfo processInfo] operatingSystemVersion].majorVersion >= 16; }
 
 static inline UIColor *ads_color_green(void) {
@@ -141,8 +177,13 @@ static inline NSString *ads_root_path(NSString *path) {
 - (id)control;
 @end
 
+@interface OKSectionHeader : UIView
+- (instancetype)initWithSection:(id)section;
+- (CGFloat)heightForWidth:(CGFloat)width;
+@end
+
 @interface AntiDarkSwordPrefsRootListController : PSListController
-@property (nonatomic, assign) BOOL updateCheckInProgress;
+@property (nonatomic, assign) CGFloat headerWidth;
 @property (nonatomic, strong) NSArray *cachedDisabledPresetRules;
 @property (nonatomic, strong) NSArray *cachedActiveCustomDaemons;
 - (NSArray *)autoProtectedItemsForLevel:(NSInteger)level;
@@ -320,7 +361,7 @@ static void AltPrefsChangedNotification(CFNotificationCenterRef center, void *ob
         AntiDarkSwordPrefsRootListController *rootCtrl = [[AntiDarkSwordPrefsRootListController alloc] init];
         NSUserDefaults *defaults = ads_defaults();
         BOOL corelliumEnabled = [defaults boolForKey:@"corelliumDecoyEnabled"];
-        NSInteger autoProtectLevel = [defaults integerForKey:@"autoProtectLevel"] ?: 1;
+        NSInteger autoProtectLevel = ads_level();
 
         PSSpecifier *decoyGroup = [PSSpecifier preferenceSpecifierNamed:@"Corellium Honeypot" target:self set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
         [decoyGroup setProperty:@"Spoofs Corellium environment to cause exploits (like Coruna) to self-abort." forKey:@"footerText"]; [specs addObject:decoyGroup];
@@ -476,7 +517,7 @@ static void AltPrefsChangedNotification(CFNotificationCenterRef center, void *ob
 @implementation AntiDarkSwordAltListController
 - (void)viewDidLoad {
     [super viewDidLoad];
-    NSUserDefaults *defaults = ads_defaults(); NSInteger level = [defaults integerForKey:@"autoProtectLevel"] ?: 1;
+    NSUserDefaults *defaults = ads_defaults(); NSInteger level = ads_level();
     AntiDarkSwordPrefsRootListController *rootCtrl = [[AntiDarkSwordPrefsRootListController alloc] init];
     self.cachedPresetApps = [rootCtrl autoProtectedItemsForLevel:level];
     
@@ -570,7 +611,7 @@ static void AppPrefsChangedNotification(CFNotificationCenterRef center, void *ob
     [super setSpecifier:specifier]; self.targetID = [specifier propertyForKey:@"targetID"]; self.ruleType = [[specifier propertyForKey:@"ruleType"] integerValue]; self.isPlugin = [[specifier propertyForKey:@"isPlugin"] boolValue]; self.title = [specifier name] ?: self.targetID;
 }
 - (BOOL)isGlobalOverrideActiveForFeature:(NSString *)featureKey {
-    NSUserDefaults *defaults = ads_defaults(); NSInteger level = [defaults integerForKey:@"autoProtectLevel"] ?: 1;
+    NSUserDefaults *defaults = ads_defaults(); NSInteger level = ads_level();
     if (level < 3) return NO;
     if ([featureKey isEqualToString:@"spoofUA"]) return [defaults boolForKey:@"globalUASpoofingEnabled"];
     if ([featureKey isEqualToString:@"disableJIT"]) return [defaults boolForKey:@"globalDisableJIT"];
@@ -601,9 +642,6 @@ static void AppPrefsChangedNotification(CFNotificationCenterRef center, void *ob
         
         NSString *dictKey = [NSString stringWithFormat:@"TargetRules_%@", self.targetID]; NSDictionary *rules = [defaults dictionaryForKey:dictKey]; BOOL isIOS16 = ads_is_ios16();
         BOOL isJSTurnedOn = (rules && rules[@"disableJS"] != nil) ? [rules[@"disableJS"] boolValue] : (!isIOS16 && [AntiDarkSwordAppController isApplicableFeature:@"disableJS" forTarget:self.targetID]);
-        BOOL isJITOn = (rules && rules[@"disableJIT"] != nil) ? [rules[@"disableJIT"] boolValue] : isIOS16;
-        BOOL isJIT15On = (rules && rules[@"disableJIT15"] != nil) ? [rules[@"disableJIT15"] boolValue] : !isIOS16;
-        BOOL activeJITOn = isIOS16 ? isJITOn : isJIT15On;
         
         for (NSDictionary *feat in features) {
             NSString *featKey = feat[@"key"]; BOOL isApplicable = [AntiDarkSwordAppController isApplicableFeature:featKey forTarget:self.targetID]; BOOL isGlobalOverride = [self isGlobalOverrideActiveForFeature:featKey];
@@ -613,7 +651,6 @@ static void AppPrefsChangedNotification(CFNotificationCenterRef center, void *ob
                 if (isGlobalOverride) [spec setProperty:@NO forKey:@"enabled"];
                 else if (isIOS16 && isJSTurnedOn && [featKey isEqualToString:@"disableJIT"]) [spec setProperty:@NO forKey:@"enabled"];
                 else if (!isIOS16 && isJSTurnedOn && [featKey isEqualToString:@"disableJIT15"]) [spec setProperty:@NO forKey:@"enabled"];
-                else if ([featKey isEqualToString:@"disableMedia"] && !activeJITOn) [spec setProperty:@NO forKey:@"enabled"];
                 else [spec setProperty:@(isRuleEnabled) forKey:@"enabled"];
             } else { [spec setProperty:@NO forKey:@"enabled"]; }
             [specs addObject:spec];
@@ -700,9 +737,9 @@ static void AppPrefsChangedNotification(CFNotificationCenterRef center, void *ob
     if (!rules || rules[featureKey] == nil) { 
         AntiDarkSwordPrefsRootListController *rootCtrl = [[AntiDarkSwordPrefsRootListController alloc] init];
         if (![[rootCtrl autoProtectedItemsForLevel:3] containsObject:self.targetID]) return @NO;
-        NSInteger level = [defaults integerForKey:@"autoProtectLevel"] ?: 1; BOOL isIOS16 = ads_is_ios16();
-        if ([featureKey isEqualToString:@"disableJIT"]) return @(isIOS16); 
-        if ([featureKey isEqualToString:@"disableJIT15"]) return @(!isIOS16); 
+        NSInteger level = ads_level(); BOOL isIOS16 = ads_is_ios16();
+        if ([featureKey isEqualToString:@"disableJIT"]) return @(isIOS16 && level >= 3); 
+        if ([featureKey isEqualToString:@"disableJIT15"]) return @(!isIOS16 && level >= 3); 
         if ([featureKey isEqualToString:@"disableJS"]) return @(!isIOS16); 
         if ([featureKey isEqualToString:@"spoofUA"]) {
             if ([AntiDarkSwordAppController isDaemonTarget:self.targetID]) return @NO;
@@ -759,40 +796,7 @@ static void PrefsChangedNotification(CFNotificationCenterRef center, void *obser
     if (controller) { NSUserDefaults *defaults = ads_defaults(); BOOL isEnabled = [defaults boolForKey:@"enabled"]; BOOL needsRespring = [defaults boolForKey:@"ADSNeedsRespring"]; BOOL needsReboot = [defaults boolForKey:@"ADSPendingDaemonChanges"]; dispatch_async(dispatch_get_main_queue(), ^{ controller.navigationItem.rightBarButtonItem.enabled = needsRespring || (isEnabled && needsReboot); }); }
 }
 
-static UIImage *ads_info_emoji_image(NSString *emoji) {
-    const CGFloat iconSide = 29.0;
-    NSDictionary *attributes = @{NSFontAttributeName: [UIFont systemFontOfSize:20.0]};
-    CGSize emojiSize = [emoji sizeWithAttributes:attributes];
-    CGPoint origin = CGPointMake((iconSide - emojiSize.width) / 2.0,
-                                 (iconSide - emojiSize.height) / 2.0);
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
-    format.opaque = NO;
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(iconSide, iconSide)
-                                                                             format:format];
-    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
-        [emoji drawAtPoint:origin withAttributes:attributes];
-    }];
-}
-
 @implementation AntiDarkSwordPrefsRootListController
-- (void)checkForUpdates {
-    if (self.updateCheckInProgress) return;
-    self.updateCheckInProgress = YES;
-    PSSpecifier *row = [self specifierForID:@"CheckUpdates"];
-    [row setProperty:@NO forKey:@"enabled"];
-    [self reloadSpecifier:row];
-    __weak typeof(self) weakSelf = self;
-    [[ADSUpdateChecker sharedChecker] checkForController:self
-        installedVersion:ADSInstalledPreferencesVersion([AntiDarkSwordPrefsRootListController class])
-        finished:^{
-            typeof(self) controller = weakSelf;
-            controller.updateCheckInProgress = NO;
-            PSSpecifier *currentRow = [controller specifierForID:@"CheckUpdates"];
-            [currentRow setProperty:@YES forKey:@"enabled"];
-            if (currentRow) [controller reloadSpecifier:currentRow];
-        }];
-}
-
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated]; NSUserDefaults *defaults = ads_defaults();
     self.cachedDisabledPresetRules = [defaults arrayForKey:@"disabledPresetRules"] ?: @[]; self.cachedActiveCustomDaemons = [defaults arrayForKey:@"activeCustomDaemonIDs"] ?: [defaults arrayForKey:@"customDaemonIDs"] ?: @[];
@@ -879,8 +883,9 @@ static UIImage *ads_info_emoji_image(NSString *emoji) {
     for (NSString *targetID in expandedTargets) {
         NSString *dictKey = [NSString stringWithFormat:@"TargetRules_%@", targetID]; if (!force && [defaults objectForKey:dictKey]) continue;
         NSMutableDictionary *rules = [NSMutableDictionary dictionary];
-        rules[@"disableJIT"] = (isIOS16 && [AntiDarkSwordAppController isApplicableFeature:@"disableJIT" forTarget:targetID]) ? @YES : @NO; 
-        rules[@"disableJIT15"] = (!isIOS16 && [AntiDarkSwordAppController isApplicableFeature:@"disableJIT15" forTarget:targetID]) ? @YES : @NO; 
+        // The JIT is off only at the highest level: web pages run several times slower without it.
+        rules[@"disableJIT"] = (level >= 3 && isIOS16 && [AntiDarkSwordAppController isApplicableFeature:@"disableJIT" forTarget:targetID]) ? @YES : @NO; 
+        rules[@"disableJIT15"] = (level >= 3 && !isIOS16 && [AntiDarkSwordAppController isApplicableFeature:@"disableJIT15" forTarget:targetID]) ? @YES : @NO; 
         rules[@"disableJS"] = (!isIOS16 && [AntiDarkSwordAppController isApplicableFeature:@"disableJS" forTarget:targetID]) ? @YES : @NO; 
         rules[@"disableMedia"] = @NO; rules[@"disableRTC"] = @NO; rules[@"disableFileAccess"] = @NO; rules[@"disableIMessageDL"] = @NO; rules[@"spoofUA"] = @NO; rules[@"blockRemoteContent"] = @NO; rules[@"blockRiskyAttachments"] = @NO;
 
@@ -916,8 +921,8 @@ static UIImage *ads_info_emoji_image(NSString *emoji) {
 
             NSMutableDictionary *pluginRules = [NSMutableDictionary dictionary];
             // JIT rules match non-daemon apps; extensions can host WKWebViews.
-            pluginRules[@"disableJIT"]        = (isIOS16) ? @YES : @NO;
-            pluginRules[@"disableJIT15"]      = (!isIOS16) ? @YES : @NO;
+            pluginRules[@"disableJIT"]        = (level >= 3 && isIOS16) ? @YES : @NO;
+            pluginRules[@"disableJIT15"]      = (level >= 3 && !isIOS16) ? @YES : @NO;
             pluginRules[@"disableJS"]         = (!isIOS16) ? @YES : @NO;
             pluginRules[@"disableMedia"]      = @NO;
             pluginRules[@"disableRTC"]        = @NO;
@@ -990,14 +995,6 @@ static UIImage *ads_info_emoji_image(NSString *emoji) {
     if (spec->action == @selector(resetToDefaults)) { 
         if (@available(iOS 13.0, *)) cell.textLabel.textColor = [UIColor systemRedColor]; 
         else cell.textLabel.textColor = [UIColor redColor]; 
-    } else if (spec->action == @selector(checkForUpdates) ||
-               spec->action == @selector(openGitHub) ||
-               spec->action == @selector(openReddit)) {
-        cell.textLabel.textColor = [UIColor systemBlueColor];
-    } else if (spec->action == @selector(presentDonationMenu)) {
-        cell.textLabel.textColor = [UIColor systemGreenColor];
-    } else if (spec.detailControllerClass == [AntiDarkSwordCreditsController class]) {
-        cell.textLabel.textColor = [UIColor whiteColor];
     }
     
     if ([[spec propertyForKey:@"key"] isEqualToString:@"enabled"]) {
@@ -1021,53 +1018,32 @@ static UIImage *ads_info_emoji_image(NSString *emoji) {
 }
 - (NSArray *)specifiers {
     if (!_specifiers) {
+        [self migrateLevel];   // before the level is shown
         NSMutableArray *specs = [[self loadSpecifiersFromPlistName:@"Root" target:self] mutableCopy]; NSUserDefaults *defaults = ads_defaults();
+        // OkasiKit's own fixes; the list is in its bundle, where the web dashboard reads it too.
+        NSArray *fixes = [self loadSpecifiersFromPlistName:@"Security" target:self bundle:[NSBundle bundleForClass:NSClassFromString(@"OKRootListController")]];
+        NSUInteger fixesAt = [specs indexOfObjectPassingTest:^BOOL(PSSpecifier *s, NSUInteger i, BOOL *stop) { return [[s propertyForKey:@"id"] isEqual:@"UserAgentGroup"]; }];
+        if (fixes.count && fixesAt != NSNotFound) [specs insertObjects:fixes atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(fixesAt, fixes.count)]];
+        self.title = @"Security";
         NSString *selectedUA = [defaults stringForKey:@"selectedUAPreset"];
-        if (!selectedUA || [selectedUA isEqualToString:@"NONE"]) { selectedUA = @"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"; [defaults setObject:selectedUA forKey:@"selectedUAPreset"]; [defaults synchronize]; }
+        NSString *currentUA = ads_current_ua(selectedUA);
+        if (![currentUA isEqualToString:selectedUA]) { selectedUA = currentUA; ads_set_shared_preference(@"selectedUAPreset", selectedUA); [defaults synchronize]; }
         if (![selectedUA isEqualToString:@"CUSTOM"]) {
             for (int i = 0; i < specs.count; i++) { PSSpecifier *s = specs[i]; if ([[s propertyForKey:@"id"] isEqualToString:@"CustomUATextField"]) { [specs removeObjectAtIndex:i]; break; } }
         }
-        NSInteger autoProtectLevel = [defaults objectForKey:@"autoProtectLevel"] ? [defaults integerForKey:@"autoProtectLevel"] : 1; NSArray *customIDs = [defaults objectForKey:@"customDaemonIDs"] ?: @[];
+        NSInteger autoProtectLevel = ads_level(); NSArray *customIDs = [defaults objectForKey:@"customDaemonIDs"] ?: @[];
         
-        NSBundle *bundle = [NSBundle bundleForClass:[AntiDarkSwordPrefsRootListController class]];
         for (PSSpecifier *s in specs) {
-            NSString *infoIconName = nil;
-            UIImage *infoIcon = nil;
-            if ([[s propertyForKey:@"id"] isEqualToString:@"CheckUpdates"]) {
-                [s setProperty:@(!self.updateCheckInProgress) forKey:@"enabled"];
-                infoIcon = ads_info_emoji_image(@"🔄");
-            } else if (s->action == @selector(openGitHub)) {
-                infoIconName = @"GitHub";
-            } else if (s->action == @selector(openReddit)) {
-                infoIconName = @"Reddit";
-            } else if (s->action == @selector(presentDonationMenu)) {
-                infoIconName = @"Donate";
-            } else if (s.detailControllerClass == [AntiDarkSwordCreditsController class]) {
-                infoIcon = ads_info_emoji_image(@"👨🏻‍💻");
-            }
-            if (infoIconName) {
-                infoIcon = [UIImage imageNamed:infoIconName inBundle:bundle compatibleWithTraitCollection:self.traitCollection];
-            }
-            if (infoIcon) {
-                [s setProperty:[infoIcon imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal] forKey:@"iconImage"];
-            }
-
             if ([[s propertyForKey:@"id"] isEqualToString:@"SelectApps"]) s.detailControllerClass = [AntiDarkSwordAltListController class];
+            if ([[s propertyForKey:@"key"] isEqual:@"selectedUAPreset"]) ads_mark_current_ios(s);
             if ([s.identifier isEqualToString:@"PresetRulesGroup"]) {
                 NSString *footerText = @"";
-                if (autoProtectLevel == 1) footerText = @"Level 1: Protects native Apple applications, including Safari, Messages, Mail, Notes, Calendar, Wallet, and other built-in iOS apps.";
-                else if (autoProtectLevel == 2) footerText = @"Level 2: Expands protection to major 3rd-party web browsers, email clients, messaging platforms, social media apps, package managers, and finance/crypto apps.";
-                else if (autoProtectLevel == 3) footerText = @"Level 3: Choose the Corellium Honeypot and system daemon protections in Level 3 Settings.";
+                if (autoProtectLevel < 3) footerText = @"Level 1: Protects Apple’s apps, including Safari, Messages, Mail and Notes, and well-known browsers, email, messaging, social media, finance and crypto apps, and package managers.";
+                else footerText = @"Level 2: Level 1, plus blocked attachment previews in messaging and mail apps, stricter rules for mail and browsers, and the JavaScript JIT turned off in them. Without the JIT, web pages run several times slower and WebAssembly doesn’t work; it takes effect after an app is closed and opened again. Choose the Corellium Honeypot and system daemon protections in Level 2 Settings.";
                 [s setProperty:footerText forKey:@"footerText"];
             }
             if ([[s propertyForKey:@"id"] isEqualToString:@"SystemOptionsCell"]) {
-                if (autoProtectLevel < 3) { [s setProperty:@NO forKey:@"enabled"]; s.name = @"🔒  Level 3 Settings"; } else { [s setProperty:@YES forKey:@"enabled"]; s.name = @"⚙️  Level 3 Settings"; }
-            }
-            if ([[s propertyForKey:@"id"] isEqualToString:@"FooterGroup"]) {
-                NSString *osVersion = [[UIDevice currentDevice] systemVersion]; NSString *version = ADSInstalledPreferencesVersion([AntiDarkSwordPrefsRootListController class]) ?: @"Unavailable";
-                NSString *jbType = @"Rootless"; if (access("/Library/MobileSubstrate/DynamicLibraries", F_OK) == 0) jbType = @"Rootful"; if (dlsym(RTLD_DEFAULT, "jbroot")) jbType = @"Roothide";
-                NSString *footerString = [NSString stringWithFormat:@"AntiDarkSword v%@ (iOS %@ %@)", version, osVersion, jbType];
-                [s setProperty:footerString forKey:@"footerText"]; [s setProperty:@(1) forKey:@"footerAlignment"]; 
+                if (autoProtectLevel < 3) { [s setProperty:@NO forKey:@"enabled"]; s.name = @"🔒  Level 2 Settings"; } else { [s setProperty:@YES forKey:@"enabled"]; s.name = @"⚙️  Level 2 Settings"; }
             }
         }
         NSUInteger insertIndexAuto = [specs indexOfObjectPassingTest:^BOOL(PSSpecifier *obj, NSUInteger idx, BOOL *stop) { return [[obj propertyForKey:@"id"] isEqualToString:@"AutoProtectLevelSegment"]; }];
@@ -1097,26 +1073,45 @@ static UIImage *ads_info_emoji_image(NSString *emoji) {
 }
 - (void)viewDidLoad {
     [super viewDidLoad]; NSUserDefaults *defaults = ads_defaults();
-    ads_migrate_prefs_if_needed();
-    NSInteger currentLevel = [defaults objectForKey:@"autoProtectLevel"] ? [defaults integerForKey:@"autoProtectLevel"] : 1; [self populateDefaultRulesForLevel:currentLevel force:NO];
+    ads_migrate_prefs_if_needed(); [self migrateLevel];
+    NSInteger currentLevel = ads_level(); [self populateDefaultRulesForLevel:currentLevel force:NO];
     UIBarButtonItem *saveButton = [[UIBarButtonItem alloc] initWithTitle:@"Save" style:UIBarButtonItemStyleDone target:self action:@selector(savePrompt)]; self.navigationItem.rightBarButtonItem = saveButton;
     BOOL isEnabled = [defaults boolForKey:@"enabled"]; BOOL needsRespring = [defaults boolForKey:@"ADSNeedsRespring"]; BOOL needsReboot = [defaults boolForKey:@"ADSPendingDaemonChanges"]; saveButton.enabled = needsRespring || (isEnabled && needsReboot);
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), (__bridge const void *)(self), (CFNotificationCallback)PrefsChangedNotification, ADS_NOTIF_SAVED, NULL, CFNotificationSuspensionBehaviorCoalesce); [self setupHeaderView];
 }
+// The same header as OkasiKit's other pages; its class is in OkasiKit's own bundle.
 - (void)setupHeaderView {
-    NSBundle *bundle = [NSBundle bundleForClass:[self class]];
-    NSString *imageName = @"banner";
-    if (@available(iOS 13.0, *)) {
-        if (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleLight) {
-            NSString *lightPath = [bundle pathForResource:@"banner2" ofType:@"png"];
-            if (lightPath) imageName = @"banner2";
+    id section = [self.specifier propertyForKey:@"okSection"];
+    CGFloat w = self.table.bounds.size.width;
+    if (!section || w <= 0) return;
+    OKSectionHeader *header = [[NSClassFromString(@"OKSectionHeader") alloc] initWithSection:section];
+    header.frame = CGRectMake(0, 0, w, [header heightForWidth:w]);
+    self.headerWidth = w;
+    self.table.tableHeaderView = header;
+}
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    if (fabs(self.table.bounds.size.width - self.headerWidth) > 0.5) [self setupHeaderView];
+}
+// Moves an install that was on the old first level up. The apps only the next level
+// covers get its rules; ones added under Custom Rules keep theirs.
+- (void)migrateLevel {
+    NSUserDefaults *defaults = ads_defaults();
+    if ([defaults integerForKey:@"autoProtectLevel"] >= 2) return;
+    if ([defaults boolForKey:@"hasInitializedDefaultRules"]) {
+        NSArray *old = [self autoProtectedItemsForLevel:1];
+        NSDictionary *legacy = [defaults dictionaryForKey:@"restrictedApps"];
+        for (NSString *app in [self autoProtectedItemsForLevel:2]) {
+            if ([old containsObject:app] || [defaults boolForKey:[@"restrictedApps-" stringByAppendingString:app]] || [legacy[app] boolValue]) continue;
+            NSString *key = [@"TargetRules_" stringByAppendingString:app];
+            NSMutableDictionary *rules = [[defaults dictionaryForKey:key] mutableCopy];
+            if (!rules) continue;   // without saved rules the level's own apply
+            rules[@"spoofUA"] = @YES;
+            ads_set_shared_preference(key, rules);
         }
     }
-    NSString *imagePath = [bundle pathForResource:imageName ofType:@"png"]; UIImage *bannerImage = [UIImage imageWithContentsOfFile:imagePath];
-    if (bannerImage) {
-        CGFloat screenWidth = [UIScreen mainScreen].bounds.size.width; CGFloat aspect = bannerImage.size.height / bannerImage.size.width; CGFloat height = screenWidth * aspect;
-        UIView *headerView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, screenWidth, height)]; UIImageView *imageView = [[UIImageView alloc] initWithFrame:headerView.bounds]; imageView.image = bannerImage; imageView.contentMode = UIViewContentModeScaleAspectFill; imageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight; imageView.clipsToBounds = YES; [headerView addSubview:imageView]; self.table.tableHeaderView = headerView;
-    }
+    ads_set_shared_preference(@"autoProtectLevel", @2);
+    [defaults synchronize];
 }
 - (void)dealloc { CFNotificationCenterRemoveObserver(CFNotificationCenterGetDarwinNotifyCenter(), (__bridge const void *)(self), ADS_NOTIF_SAVED, NULL); }
 - (void)flagSaveRequirement {
@@ -1126,7 +1121,7 @@ static UIImage *ads_info_emoji_image(NSString *emoji) {
 - (void)setEnableProtection:(id)value specifier:(PSSpecifier *)specifier {
     NSUserDefaults *defaults = ads_defaults(); BOOL wasEnabled = [defaults boolForKey:@"enabled"]; BOOL masterEnabled = [value boolValue];
     BOOL priorNeedsRespring = [defaults boolForKey:@"ADSNeedsRespring"]; BOOL priorNeedsReboot = [defaults boolForKey:@"ADSPendingDaemonChanges"];
-    [self setPreferenceValue:value specifier:specifier]; NSInteger level = [defaults integerForKey:@"autoProtectLevel"]; NSArray *customDaemons = [defaults arrayForKey:@"activeCustomDaemonIDs"] ?: @[];
+    [self setPreferenceValue:value specifier:specifier]; NSInteger level = ads_level(); NSArray *customDaemons = [defaults arrayForKey:@"activeCustomDaemonIDs"] ?: @[];
     BOOL decoyEnabled = [defaults boolForKey:@"corelliumDecoyEnabled"]; __block pid_t pid; NSString *launchctl = ADSLaunchctlPath(); NSString *plistPath = ADSBootstrapArgument(ads_root_path(@"/Library/LaunchDaemons/c.eolnmsuk.corelliumdecoy.plist"));
     const char* unloadArgs[] = {"launchctl", "unload", plistPath.UTF8String, NULL};
     if (posix_spawn(&pid, launchctl.UTF8String, NULL, NULL, (char* const*)unloadArgs, NULL) == 0) waitpid(pid, NULL, 0);
@@ -1147,9 +1142,16 @@ static UIImage *ads_info_emoji_image(NSString *emoji) {
 }
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
     NSString *key = [specifier propertyForKey:@"key"]; NSUserDefaults *defaults = ads_defaults();
+    if ([[specifier propertyForKey:@"defaults"] isEqual:OK_DOMAIN]) {   // a security fix: saved the way OkasiKit's pages do, no respring
+        [super setPreferenceValue:value specifier:specifier];
+        CFPreferencesAppSynchronize((__bridge CFStringRef)OK_DOMAIN);
+        OKWriteSetting(key, value);
+        notify_post(OK_NOTIFY_APPLY);
+        return;
+    }
     if ([key isEqualToString:@"customUAString"]) {
         NSString *input = (NSString *)value; NSString *trimmed = [input stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if (trimmed.length == 0) { NSString *ios18UA = @"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"; value = ios18UA; [defaults setObject:ios18UA forKey:@"selectedUAPreset"]; ads_cfwrite(@"selectedUAPreset", ios18UA); [defaults synchronize]; dispatch_async(dispatch_get_main_queue(), ^{ self->_specifiers = nil; [self reloadSpecifiers]; }); }
+        if (trimmed.length == 0) { NSString *defaultUA = ADS_DEFAULT_UA; value = defaultUA; [defaults setObject:defaultUA forKey:@"selectedUAPreset"]; ads_cfwrite(@"selectedUAPreset", defaultUA); [defaults synchronize]; dispatch_async(dispatch_get_main_queue(), ^{ self->_specifiers = nil; [self reloadSpecifiers]; }); }
     }
     [super setPreferenceValue:value specifier:specifier];
     if (key) ads_cfwrite(key, value);
@@ -1158,7 +1160,7 @@ static UIImage *ads_info_emoji_image(NSString *emoji) {
 }
 - (void)setAutoProtectLevel:(id)value specifier:(PSSpecifier*)specifier {
     NSUserDefaults *defaults = ads_defaults();
-    NSInteger oldLevel = [defaults integerForKey:@"autoProtectLevel"];
+    NSInteger oldLevel = ads_level();
     NSInteger newLevel = [value integerValue];
     if (oldLevel < 3 && newLevel == 3) {
         NSDictionary *aliases = ads_daemon_alias_map();
@@ -1201,15 +1203,4 @@ static UIImage *ads_info_emoji_image(NSString *emoji) {
     }]]; [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)savePrompt { ads_present_save_prompt(self, NO, nil); }
-- (void)openGitHub { [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"https://github.com/EolnMsuk/AntiDarkSword"] options:@{} completionHandler:nil]; }
-- (void)openReddit {
-    [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"https://www.reddit.com/user/EolnMsuk4334/"]
-                                       options:@{}
-                             completionHandler:nil];
-}
-- (void)presentDonationMenu {
-    NSIndexPath *selected = self.table.indexPathForSelectedRow;
-    UIView *anchor = selected ? [self.table cellForRowAtIndexPath:selected] : nil;
-    ADSPresentDonationMenu(self, anchor);
-}
 @end

@@ -69,14 +69,35 @@ def release():
 
 # KEEPAWAKE_ON_AC=0: hold the assertions only while the hotspot is up
 NO_AC = os.environ.get('KEEPAWAKE_ON_AC', '1') == '0'
+# KEEPAWAKE_AC_INTENT=1: on AC power, hold them only while the user wants the hotspot on (hsguard records that)
+AC_INTENT = os.environ.get('KEEPAWAKE_AC_INTENT') == '1'
+INTENT = ctypes.c_int(-1)
+if AC_INTENT and LIBC.notify_register_check(b'com.okasi.okasikit/hotspot-intent', ctypes.byref(INTENT)) != 0:
+    AC_INTENT = False
+
+def wanted():
+    if not AC_INTENT:
+        return True
+    v = ctypes.c_uint64()
+    return LIBC.notify_get_state(INTENT, ctypes.byref(v)) != 0 or v.value == 1
+
 # KEEPAWAKE_CHILDREN: comma-separated helper scripts to supervise (e.g. "hshold" to skip the proxy)
 CHILDREN = tuple(c for c in os.environ.get('KEEPAWAKE_CHILDREN', 'socksd,hshold').split(',') if c)
 children = {}
 
-def supervise():
+def supervise(hs):
     # launchd's low memory limit kills the proxy when it runs as its own daemon, so it runs as a child of this process.
     for n in CHILDREN:
         c = children.get(n)
+        if n == 'hshold' and not hs:
+            # It holds on to the hotspot's clients, so there is nothing for it to do (and 7 MB to save) without one.
+            if c is not None:
+                if c.poll() is None:
+                    c.terminate()
+                    c.wait()
+                log('hshold stopped, the hotspot is off')
+                del children[n]
+            continue
         if c is None or c.poll() is not None:
             if c is not None:
                 log('%s exited rc=%s, respawning' % (n, c.returncode))
@@ -84,16 +105,17 @@ def supervise():
                                            stdout=open('/var/jb/var/log/%s.log' % n, 'a'), stderr=subprocess.STDOUT)
 
 log('start')
+changes = hotspot.Changes()
 while True:
     raise_limit()
-    supervise()
-    ac = on_ac() and not NO_AC
+    ac = not NO_AC and wanted() and on_ac()
     hs = hotspot.exists()
+    supervise(hs)
     want = ac or hs
     if want and not held:
         log('acquiring (ac=%s hotspot=%s)' % (ac, hs))
         acquire()
     elif not want and held:
-        log('releasing (battery, no hotspot)')
+        log('releasing (no hotspot)')
         release()
-    time.sleep(10)
+    changes.wait(10 if hs else 30, 10)

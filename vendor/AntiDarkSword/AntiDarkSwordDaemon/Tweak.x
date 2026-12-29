@@ -87,7 +87,7 @@ static void loadPrefs() {
         }
     }
 
-    NSInteger autoProtectLevel         = 1;
+    NSInteger autoProtectLevel         = 2;
     NSArray  *activeCustomDaemonIDs    = @[];
     NSArray  *disabledPresetRules      = @[];
     NSMutableArray *restrictedAppsArray = [NSMutableArray array];
@@ -99,7 +99,7 @@ static void loadPrefs() {
         globalDisableIMessageDL  = [prefs[@"globalDisableIMessageDL"] respondsToSelector:@selector(boolValue)]
                                    ? [prefs[@"globalDisableIMessageDL"] boolValue] : NO;
         autoProtectLevel         = [prefs[@"autoProtectLevel"] respondsToSelector:@selector(integerValue)]
-                                   ? [prefs[@"autoProtectLevel"] integerValue] : 1;
+                                   ? MAX(2, [prefs[@"autoProtectLevel"] integerValue]) : 2;   // the old first level is gone
 
         id customDaemonIDsRaw = prefs[@"activeCustomDaemonIDs"] ?: prefs[@"customDaemonIDs"];
         if ([customDaemonIDsRaw isKindOfClass:[NSArray class]]) activeCustomDaemonIDs = customDaemonIDsRaw;

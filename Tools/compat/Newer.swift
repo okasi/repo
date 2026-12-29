@@ -79,9 +79,6 @@ extension Map { @MainActor public init<C: MapContent>(initialPosition: MapCamera
   self = unsafeBitCast(MapContentView<Never, C>(position: .constant(initialPosition), modes: interactionModes, selection: .constant(nil), content: content(), first: true), to: Map<Content>.self) } }
 
 // MARK: UIKit
-public struct UIImageReader { public static let `default` = UIImageReader()
-  public func image(contentsOf url: URL) -> UIImage? { UIImage(contentsOfFile: url.path) }
-  public func image(contentsOf url: URL) async -> UIImage? { await UIImage(contentsOfFile: url.path)?.byPreparingForDisplay() } }
 extension UIView { public func registerForTraitChanges(_ t: [any UITraitDefinition.Type], target: Any, action: Selector) -> any UITraitChangeRegistration {
   unsafeBitCast(okRegisterAction(self, okNames(t), target as AnyObject, action).takeUnretainedValue(), to: (any UITraitChangeRegistration).self) } }
 extension UIHoverStyle { @_silgen_name("$sSo12UIHoverStyleC5UIKitE5shapeAbC7UIShapeVSg_tcfC") public static func okShape(_ s: __owned UIShape?) -> UIHoverStyle { okHoverStyle().takeRetainedValue() } }
@@ -104,9 +101,9 @@ extension ImageAnalysisInteractionDelegate { public func textSelectionDidChange(
 extension StoreKit.Transaction {
   public struct OKAs_Offer: Hashable, Sendable { public struct OKAs_PaymentMode: RawRepresentable, Hashable, Sendable { public let rawValue: String; public init(rawValue: String) { self.rawValue = rawValue }
       public static var freeTrial: Self { .init(rawValue: "FREE_TRIAL") }; public static var payAsYouGo: Self { .init(rawValue: "PAY_AS_YOU_GO") }; public static var payUpFront: Self { .init(rawValue: "PAY_UP_FRONT") } }
-    public let id: String?, type: Int, paymentMode: OKAs_PaymentMode? }
+    public let id: String?, type: StoreKit.Transaction.OfferType, paymentMode: OKAs_PaymentMode? }
   public var offer: OKAs_Offer? { let j = okJSON; guard let t = j["offerType"] as? Int else { return nil }
-    return OKAs_Offer(id: j["offerIdentifier"] as? String, type: t, paymentMode: (j["offerDiscountType"] as? String).map { .init(rawValue: $0) }) } }
+    return OKAs_Offer(id: j["offerIdentifier"] as? String, type: .init(rawValue: t), paymentMode: (j["offerDiscountType"] as? String).map { .init(rawValue: $0) }) } }
 
 // MARK: shortcuts with a choice. iOS 16 shows them without.
 public protocol AppShortcutOptionsCollectionProtocol { associatedtype Provider: DynamicOptionsProvider; var dynamicOptionsProvider: Provider { get }; var title: LocalizedStringResource { get }; var systemImageName: String? { get } }

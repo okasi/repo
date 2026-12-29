@@ -16,6 +16,7 @@ static UIFont *OKRounded(CGFloat size, UIFontWeight weight) {
     UIView *_card;
     UIView *_wordmark;   // ">okasi_kit" plus a blinking cursor
     UIView *_cursor;
+    NSTimer *_blink;     // runs only while the header is in a window
     UILabel *_title, *_tagline, *_version;
     UIView *_chipBox;
 }
@@ -164,21 +165,21 @@ static UIFont *OKRounded(CGFloat size, UIFontWeight weight) {
     [self startAnimating];
 }
 
+// A timer and not an animation: while one of those runs, iOS draws the screen 60 times a
+// second, also when it only goes on and off (7% CPU instead of 3% with this page open).
 - (void)startAnimating {
-    if (UIAccessibilityIsReduceMotionEnabled() || [_cursor.layer animationForKey:@"blink"]) return;
-    CAKeyframeAnimation *blink = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
-    blink.values = @[ @1, @0 ];
-    blink.keyTimes = @[ @0, @0.5 ];
-    blink.calculationMode = kCAAnimationDiscrete;
-    blink.duration = 1.1;
-    blink.repeatCount = HUGE_VALF;
-    [_cursor.layer addAnimation:blink forKey:@"blink"];
+    if (UIAccessibilityIsReduceMotionEnabled() || _blink || !self.window) return;
+    __weak UIView *cursor = _cursor;
+    _blink = [NSTimer scheduledTimerWithTimeInterval:0.55 repeats:YES block:^(NSTimer *t) { cursor.hidden = !cursor.hidden; }];
+    _blink.tolerance = 0.05;
 }
 
 - (void)didMoveToWindow {
     [super didMoveToWindow];
-    if (!self.window) [_cursor.layer removeAllAnimations];
-    else [self setNeedsLayout];
+    if (self.window) { [self setNeedsLayout]; return; }
+    [_blink invalidate];
+    _blink = nil;
+    _cursor.hidden = NO;
 }
 
 @end

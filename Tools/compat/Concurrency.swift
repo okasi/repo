@@ -105,6 +105,7 @@ extension AtomicLazyReference {
 // MARK: task executors. iOS 16 runs tasks on its own threads; a preference for others isn't followed.
 @frozen public struct UnownedTaskExecutor: Sendable { var executor: (Int, Int) }
 public protocol TaskExecutor: Executor { func enqueue(_ job: UnownedJob); func enqueue(_ job: consuming Job); func enqueue(_ job: consuming ExecutorJob); func asUnownedTaskExecutor() -> UnownedTaskExecutor }
+extension UnownedTaskExecutor { public init<E: TaskExecutor>(ordinary: __shared E) { executor = (0, 0) } }
 extension TaskExecutor { public func asUnownedTaskExecutor() -> UnownedTaskExecutor { UnownedTaskExecutor(executor: (0, 0)) } }
 @_silgen_name("swift_task_enqueueGlobal") func okEnqueueGlobal(_ job: UnownedJob)
 final class OKGlobalExecutor: TaskExecutor { static let one = OKGlobalExecutor()
@@ -128,6 +129,7 @@ extension AsyncDropFirstSequence.Iterator {
   public mutating func next(isolation: isolated (any Actor)?) async throws(Base.Failure) -> Base.Element? { do { return try await okNext() } catch { throw error as! Base.Failure } } }
 extension Task where Failure == any Error { public static func startOnMainActor(priority: TaskPriority? = nil, _ work: __owned @escaping @MainActor @Sendable () async throws -> Success) -> Task<Success, any Error> { Task(priority: priority) { @MainActor in try await work() } } }
 extension Task where Failure == Never { public static func startOnMainActor(priority: TaskPriority? = nil, _ work: __owned @escaping @MainActor @Sendable () async -> Success) -> Task<Success, Never> { Task(priority: priority) { @MainActor in await work() } } }
+extension GlobalActor { public static func preconditionIsolated(_ m: @autoclosure () -> String = String(), file: StaticString = #fileID, line: UInt = #line) { } }
 extension GlobalActor { public static func assertIsolated(_ m: @autoclosure () -> String = String(), file: StaticString = #fileID, line: UInt = #line) { } }
 
 // MARK: standard library

@@ -25,6 +25,10 @@
 
 extern int proc_pidpath(int pid, void *buffer, uint32_t size);
 extern bool _dyld_shared_cache_contains_path(const char *path);
+typedef struct { uint64_t version, address, size; uint8_t uuid[16]; const char *path; uint64_t offset; } OKCachedLib;
+extern int dyld_shared_cache_iterate_text(const uint8_t *uuid, void (^f)(const OKCachedLib *lib));
+extern bool _dyld_get_shared_cache_uuid(uint8_t *uuid);
+extern const void *_dyld_get_shared_cache_range(size_t *length);
 extern int proc_listpids(uint32_t type, uint32_t typeinfo, void *buffer, int size);
 #define OK_PROC_PPID_ONLY 6
 extern kern_return_t mach_vm_region(vm_map_t, mach_vm_address_t *, mach_vm_size_t *, vm_region_flavor_t, vm_region_info_t, mach_msg_type_number_t *, mach_port_t *);
@@ -35,9 +39,33 @@ extern kern_return_t mach_vm_protect(vm_map_t, mach_vm_address_t, mach_vm_size_t
 #define OK_CHAINED_FIXUPS 0x80000034u   // LC_DYLD_CHAINED_FIXUPS
 #define OK_MAX_TABLE (64u << 20)
 
-static NSSet<NSString *> *OKCompatSymbols(void) {
-    NSString *s = [NSString stringWithContentsOfFile:OK_COMPAT_SYMS encoding:NSUTF8StringEncoding error:nil];
-    return s ? [NSSet setWithArray:[s componentsSeparatedByString:@"\n"]] : nil;
+// The names our library has. An app asks for tens of thousands while it waits to start, so no objects here.
+@interface OKNames : NSObject { @public NSData *text; uint32_t *slots, mask; } @end
+@implementation OKNames
+- (void)dealloc { free(slots); }
+@end
+static uint32_t OKHash(const char *s, size_t n) { uint32_t h = 2166136261u; for (size_t i = 0; i < n; i++) h = (h ^ (uint8_t)s[i]) * 16777619u; return h; }
+static OKNames *OKCompatSymbols(void) {
+    OKNames *x = [OKNames new]; x->text = [NSData dataWithContentsOfFile:OK_COMPAT_SYMS];
+    const char *t = x->text.bytes; size_t n = x->text.length, count = 0; if (!n || n > UINT32_MAX) return nil;
+    for (size_t i = 0; i < n; i++) count += t[i] == '\n';
+    uint32_t size = 64; while (size < count * 2) size *= 2;
+    x->slots = calloc(size, 4); x->mask = size - 1;   // where in the text a name starts, plus one
+    for (size_t i = 0, end; i < n; i = end + 1) {
+        for (end = i; end < n && t[end] != '\n';) end++;
+        if (end == i || end == n) continue;
+        uint32_t at = OKHash(t + i, end - i) & x->mask; while (x->slots[at]) at = (at + 1) & x->mask;
+        x->slots[at] = (uint32_t)i + 1;
+    }
+    return x;
+}
+static BOOL OKHasName(OKNames *x, const char *name) {
+    size_t n = strlen(name); if (!x || !n) return NO;
+    const char *t = x->text.bytes; size_t all = x->text.length;
+    for (uint32_t at = OKHash(name, n) & x->mask; x->slots[at]; at = (at + 1) & x->mask) {
+        size_t i = x->slots[at] - 1; if (i + n < all && t[i + n] == '\n' && !memcmp(t + i, name, n)) return YES;
+    }
+    return NO;
 }
 
 #pragma mark - Import tables
@@ -199,6 +227,67 @@ static BOOL OKSystemImport(NSArray<NSString *> *libs, int ordinal, const char *n
     return s.count && [s containsObject:@(name) ?: @""];
 }
 
+// Does this iOS have the function where the app looks for it? That is most of them, and those are left alone: looking
+// through every loaded library takes dyld up to 0.1 ms each, half of the start for an app with thousands.
+@interface OKSystemExports : NSObject { @public const uint8_t *trie; uint32_t size; NSMutableArray<OKSystemExports *> *also; } @end
+@implementation OKSystemExports @end
+static OKSystemExports *OKExportsOf(const char *path, int depth) {   // of a library in iOS's shared cache, nil for any other
+    static NSMutableDictionary *known; if (!known) known = [NSMutableDictionary dictionary];
+    NSString *key = @(path); if (!key) return nil;
+    id had = known[key]; if (had) return had == NSNull.null ? nil : had;
+    known[key] = NSNull.null;
+    uint8_t uuid[16]; size_t length = 0; const uint8_t *cache = _dyld_get_shared_cache_range(&length);
+    __block const struct mach_header_64 *h = NULL;
+    if (depth > 8 || !cache || !_dyld_get_shared_cache_uuid(uuid)) return nil;
+    dyld_shared_cache_iterate_text(uuid, ^(const OKCachedLib *l) { if (!h && !strcmp(l->path, path) && l->offset < length) h = (const void *)(cache + l->offset); });
+    if (!h || h->magic != MH_MAGIC_64) return nil;
+    OKSystemExports *x = [OKSystemExports new]; x->also = [NSMutableArray array];
+    uint64_t text = 0, linkedit = 0, linkeditOff = 0; uint32_t off = 0;
+    const uint8_t *q = (const void *)(h + 1);
+    for (uint32_t i = 0; i < h->ncmds; i++) {
+        const struct load_command *l = (const void *)q; const struct segment_command_64 *s = (const void *)q;
+        if (l->cmd == LC_SEGMENT_64 && !strncmp(s->segname, "__TEXT", 16)) text = s->vmaddr;
+        else if (l->cmd == LC_SEGMENT_64 && !strncmp(s->segname, "__LINKEDIT", 16)) { linkedit = s->vmaddr; linkeditOff = s->fileoff; }
+        else if (l->cmd == LC_DYLD_EXPORTS_TRIE) { const struct linkedit_data_command *d = (const void *)q; off = d->dataoff; x->size = d->datasize; }
+        else if (l->cmd == LC_DYLD_INFO_ONLY || l->cmd == LC_DYLD_INFO) { const struct dyld_info_command *d = (const void *)q; off = d->export_off; x->size = d->export_size; }
+        else if (l->cmd == LC_REEXPORT_DYLIB) { OKSystemExports *r = OKExportsOf((const char *)q + ((const struct dylib_command *)q)->dylib.name.offset, depth + 1); if (r) [x->also addObject:r]; }
+        q += l->cmdsize;
+    }
+    if (!text || !linkedit || off < linkeditOff) x->size = 0;
+    else x->trie = (const uint8_t *)h + (linkedit - text) + (off - linkeditOff);
+    known[key] = x;
+    return x;
+}
+static BOOL OKExports(OKSystemExports *x, const char *name, int depth) {
+    if (!x || depth > 8) return NO;
+    const uint8_t *t = x->trie; uint32_t at = 0; const char *s = name;
+    while (at < x->size) {   // names are stored as shared pieces
+        uint64_t n, to; if (!OKLeb(t, x->size, &at, &n) || n >= x->size - at) break;
+        if (!*s) { if (n) return YES; break; }
+        uint32_t next = at + (uint32_t)n, kids = t[next++]; BOOL on = NO;
+        while (kids-- && next < x->size && !on) {
+            uint32_t l = (uint32_t)strnlen((const char *)t + next, x->size - next);
+            on = l && !strncmp((const char *)t + next, s, l); next += l + 1;
+            if (!OKLeb(t, x->size, &next, &to)) return NO;
+            if (on) { s += l; at = to < x->size ? (uint32_t)to : x->size; }
+        }
+        if (!on) break;
+    }
+    for (OKSystemExports *r in x->also) if (OKExports(r, name, depth + 1)) return YES;
+    return NO;
+}
+// The libraries one program names, looked up once: it has thousands of imports from each.
+typedef struct { BOOL system; __unsafe_unretained OKSystemExports *exports; __unsafe_unretained NSSet *passed; } OKAsked;   // the lists of known ones keep them
+static OKAsked *OKAskedLibs(NSArray<NSString *> *libs, NSString *exe) {
+    static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+    OKAsked *a = calloc(libs.count + 1, sizeof *a);
+    os_unfair_lock_lock(&lock);
+    for (int i = 1; i <= (int)libs.count; i++) if ((a[i].system = OKSystemLib(libs, i))) a[i].exports = OKExportsOf(libs[i - 1].UTF8String, 0);
+    os_unfair_lock_unlock(&lock);
+    for (int i = 1; i <= (int)libs.count; i++) if (!a[i].system) { NSSet *s = OKPassedOn(libs[i - 1], exe); if (s.count) a[i].passed = s; }
+    return a;
+}
+
 // Whole system libraries can be new too (Observation, Synchronization). Make those optional;
 // their symbols then come from our library like the rest. Returns whether anything changed.
 static BOOL OKRewriteCommands(uint8_t *lc, uint32_t size, uint32_t ncmds) {
@@ -225,11 +314,11 @@ static struct { dispatch_semaphore_t wake; int announced, watching; void (^log)(
 
 // Redirect the missing imports of one program or framework in another process, before dyld links it.
 // Returns nil, or why it couldn't.
-static NSString *OKFixImage(task_t task, mach_vm_address_t base, NSString *exe, NSSet *syms, NSUInteger *moved, BOOL *embeds) {
+static NSString *OKFixImage(task_t task, mach_vm_address_t base, NSString *exe, OKNames *syms, NSUInteger *moved, BOOL *embeds) {
     struct mach_header_64 h = {0}; mach_vm_size_t got = 0; kern_return_t kr;
     if (mach_vm_read_overwrite(task, base, sizeof h, (mach_vm_address_t)&h, &got) || h.magic != MH_MAGIC_64 || h.sizeofcmds > (4u << 20)) return @"unreadable header";
     OKTables t; NSMutableArray *libs = [NSMutableArray array]; NSString *err = nil;
-    uint8_t *lc = malloc(h.sizeofcmds);
+    uint8_t *lc = malloc(h.sizeofcmds); OKAsked *asked = NULL;
     if (mach_vm_read_overwrite(task, base + sizeof h, h.sizeofcmds, (mach_vm_address_t)lc, &got) || !OKParseCommands(lc, h.sizeofcmds, h.ncmds, &t, libs)) { err = @"unreadable load commands"; goto out; }
     if (embeds) for (NSString *l in libs) if ([l hasPrefix:@"@"]) *embeds = YES;   // frameworks of its own
     if (OKRewriteCommands(lc, h.sizeofcmds, h.ncmds)) {
@@ -238,6 +327,7 @@ static NSString *OKFixImage(task_t task, mach_vm_address_t base, NSString *exe, 
             || (kr = mach_vm_write(task, base + sizeof h, (vm_offset_t)lc, h.sizeofcmds))) { err = [NSString stringWithFormat:@"couldn't change its libraries (%d)", kr]; goto out; }
         mach_vm_protect(task, base, len, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
     }
+    asked = OKAskedLibs(libs, exe); int count = (int)libs.count;
     for (int i = 0; i < 3 && !err; i++) {
         uint32_t n = t.size[i];
         if (!n) continue;
@@ -246,9 +336,11 @@ static NSString *OKFixImage(task_t task, mach_vm_address_t base, NSString *exe, 
         uint8_t *b = malloc(n);
         __block NSUInteger k = 0;
         OKImport f = ^int(int ord, const char *name, BOOL optional) {
-            if (!OKSystemImport(libs, ord, name, exe)) return 0;   // the app's own frameworks
-            if ([syms containsObject:@(name) ?: @""]) k++;
-            // Every loaded library, not only ours: iOS 17 also moved API between libraries (libswiftUIKit
+            OKAsked *l = ord > 0 && ord <= count ? asked + ord : asked;
+            if (!l->system && !(l->passed && [l->passed containsObject:@(name) ?: @""])) return 0;   // the app's own frameworks
+            if (OKHasName(syms, name)) k++;
+            else if (OKExports(l->exports, name, 0)) return 2;
+            // For the rest every loaded library, not only ours: iOS 17 also moved API between libraries (libswiftUIKit
             // into UIKit, libswiftNetwork into Network). What's still missing is left out rather than fatal.
             return 3;
         };
@@ -265,7 +357,7 @@ static NSString *OKFixImage(task_t task, mach_vm_address_t base, NSString *exe, 
         free(b);
     }
 out:
-    free(lc);
+    free(lc); free(asked);
     return err;
 }
 
@@ -320,7 +412,7 @@ static BOOL OKLoaded(OKFollow *f) {
         }
         uint32_t type = 0;
         if (!strstr(path, "/Bundle/Application/") || mach_vm_read_overwrite(f->task, head + offsetof(struct mach_header_64, filetype), 4, (mach_vm_address_t)&type, &got) || type == MH_EXECUTE) continue;
-        NSString *err = OKFixImage(f->task, head, @(path) ?: @"", (__bridge NSSet *)f->syms, &moved, NULL);
+        NSString *err = OKFixImage(f->task, head, @(path) ?: @"", (__bridge OKNames *)f->syms, &moved, NULL);
         if (err) gExt.log([NSString stringWithFormat:@"newer-iOS app %s: %s: %@", f->name, strrchr(path, '/') + 1, err]);
         count++; ours = YES;
     }
@@ -371,7 +463,7 @@ static void *OKFollowThread(void *arg) {
     return NULL;
 }
 
-static NSString *OKFixFrameworks(task_t task, const char *name, NSSet *syms) {
+static NSString *OKFixFrameworks(task_t task, const char *name, OKNames *syms) {
     mach_vm_address_t hook = OKDebuggerHook(task);
     if (!hook) return @"runs another dyld";
     thread_act_array_t all = NULL; mach_msg_type_number_t n = 0;
@@ -412,7 +504,7 @@ static BOOL OKClaimed(pid_t pid, BOOL claim) {
 static BOOL OKClaim(pid_t pid) { return !OKClaimed(pid, YES); }
 
 // Redirect the suspended process's missing imports. Returns nil, or why it couldn't.
-static NSString *OKCompatPrepare(pid_t pid, const char *path, NSSet *syms, NSUInteger *moved) {
+static NSString *OKCompatPrepare(pid_t pid, const char *path, OKNames *syms, NSUInteger *moved) {
     mach_port_t task = MACH_PORT_NULL;
     kern_return_t kr = task_for_pid(mach_task_self(), pid, &task);
     if (kr) return [NSString stringWithFormat:@"no access to the process (%d)", kr];
@@ -452,7 +544,7 @@ static NSArray<NSNumber *> *OKWaitingApps(void) {
 }
 
 static void OKCompatLaunch(int rounds, void (^log)(NSString *)) {
-    NSSet *syms = OKCompatSymbols();
+    OKNames *syms = OKCompatSymbols();
     // The process appears just after the notification. Keep looking briefly after the last one:
     // several can start at once (widgets) and their notifications merge.
     for (int tries = 0, found = 0; tries < (found ? found + 25 : rounds); tries++) {
@@ -483,9 +575,91 @@ static void OKLogExtension(const char *path, NSString *what, void (^log)(NSStrin
     log([NSString stringWithFormat:@"newer-iOS extension %@: %@", name, what]);
 }
 
+// iOS ends an extension that uses more memory than its kind may: 30 MB for widgets. What we add, and the
+// newer frameworks an app brings along, count too. ChatGPT's needs 58 MB for its first second and 36 MB after
+// that: it was ended each time it started, and started again. So the ones we add to may use this much.
+#define OK_EXTENSION_MB 80
+int memorystatus_control(uint32_t cmd, int32_t pid, uint32_t flags, void *buf, size_t size);
+
+// NO once the process is gone.
+static BOOL OKRaiseLimit(pid_t pid, NSString *path) {
+    char now[4096] = {0};
+    struct { int32_t active; uint32_t activeFatal; int32_t inactive; uint32_t inactiveFatal; } l = {0};
+    if (proc_pidpath(pid, now, sizeof now) <= 0 || strcmp(now, path.fileSystemRepresentation)) return NO;
+    if (memorystatus_control(8 /* GET_MEMLIMIT_PROPERTIES */, pid, 0, &l, sizeof l)) return YES;
+    if (l.active <= 0 || l.active >= OK_EXTENSION_MB) return YES;   // none, or a kind that may use more anyway
+    l.active = OK_EXTENSION_MB;
+    if (l.inactive > 0 && l.inactive < OK_EXTENSION_MB) l.inactive = OK_EXTENSION_MB;
+    memorystatus_control(7 /* SET_MEMLIMIT_PROPERTIES */, pid, 0, &l, sizeof l);
+    return YES;
+}
+
+static void OKRaiseLimitSoon(pid_t pid, NSString *path, const int *after, size_t n) {   // ms
+    for (size_t i = 0; i < n; i++)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, after[i] * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ OKRaiseLimit(pid, path); });
+}
+
+@interface RBSProcessIdentifier : NSObject
++ (instancetype)identifierWithPid:(int)pid;
+@end
+@interface RBSProcessPredicate : NSObject
++ (instancetype)predicateMatchingIdentifier:(id)identifier;
+@end
+@interface RBSProcessStateDescriptor : NSObject
++ (instancetype)descriptor;
+- (void)setValues:(unsigned long long)values;
+@end
+@interface RBSProcessMonitor : NSObject
++ (instancetype)monitorWithConfiguration:(void (^)(RBSProcessMonitor *config))block;
+- (void)setPredicates:(NSArray *)predicates;
+- (void)setStateDescriptor:(id)descriptor;
+- (void)setUpdateHandler:(void (^)(id monitor, id handle, id update))handler;
+- (void)invalidate;
+@end
+
+// runningboardd puts its own limit back each time an extension's state changes: when it has started, when it is put
+// to sleep after drawing (ChatGPT's then holds 36 MB) and when it wakes. It says so within a few milliseconds.
+// One that is growing in just those milliseconds is still ended (1 start in 10 for ChatGPT's), and iOS starts it
+// again. Only a hook in runningboardd could prevent that, and the whole system hangs on that process.
+static void OKMoreMemory(pid_t pid, NSString *path) {
+    static const int start[] = { 0, 50, 200, 600, 2000 }, change[] = { 20, 150 };
+    static NSMutableDictionary<NSNumber *, RBSProcessMonitor *> *monitors;
+    static Class M, I, P, D;
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        monitors = [NSMutableDictionary dictionary];
+        queue = dispatch_queue_create("com.okasi.okasikit.limits", DISPATCH_QUEUE_SERIAL);
+        dlopen("/System/Library/PrivateFrameworks/RunningBoardServices.framework/RunningBoardServices", RTLD_LAZY);
+        M = NSClassFromString(@"RBSProcessMonitor"); I = NSClassFromString(@"RBSProcessIdentifier");
+        P = NSClassFromString(@"RBSProcessPredicate"); D = NSClassFromString(@"RBSProcessStateDescriptor");
+        if (![M respondsToSelector:@selector(monitorWithConfiguration:)] || ![M instancesRespondToSelector:@selector(invalidate)]
+            || ![I respondsToSelector:@selector(identifierWithPid:)] || ![P respondsToSelector:@selector(predicateMatchingIdentifier:)]
+            || ![D respondsToSelector:@selector(descriptor)] || ![D instancesRespondToSelector:@selector(setValues:)]) M = Nil;
+    });
+    OKRaiseLimitSoon(pid, path, start, sizeof start / sizeof *start);
+    if (!M) return;
+    dispatch_async(queue, ^{ @autoreleasepool {
+        for (NSNumber *old in monitors.allKeys)
+            if (old.intValue == pid || (kill(old.intValue, 0) && errno == ESRCH)) { [monitors[old] invalidate]; [monitors removeObjectForKey:old]; }
+        @try {
+            monitors[@(pid)] = [M monitorWithConfiguration:^(RBSProcessMonitor *c) {
+                RBSProcessStateDescriptor *d = [D descriptor];
+                [d setValues:~0ull];
+                [c setPredicates:@[ [P predicateMatchingIdentifier:[I identifierWithPid:pid]] ]];
+                [c setStateDescriptor:d];
+                [c setUpdateHandler:^(id monitor, id handle, id update) {
+                    if (OKRaiseLimit(pid, path)) { OKRaiseLimitSoon(pid, path, change, sizeof change / sizeof *change); return; }
+                    dispatch_async(queue, ^{ if (monitors[@(pid)] == monitor) { [monitors[@(pid)] invalidate]; [monitors removeObjectForKey:@(pid)]; } });
+                }];
+            }];
+        } @catch (NSException *e) { M = Nil; }
+    } });
+}
+
 // Suspend a just-started extension and add what it's missing. Too late does no harm: dyld has
 // then already stopped it, as it would without us, and iOS starts it again.
-static void OKCatchExtension(pid_t pid, const char *path, NSSet *syms, void (^log)(NSString *)) {
+static void OKCatchExtension(pid_t pid, const char *path, OKNames *syms, void (^log)(NSString *)) {
     mach_port_t task = MACH_PORT_NULL;
     kern_return_t kr = task_for_pid(mach_task_self(), pid, &task);
     if (!kr) kr = task_suspend(task);   // first of all: every millisecond counts
@@ -493,6 +667,7 @@ static void OKCatchExtension(pid_t pid, const char *path, NSSet *syms, void (^lo
         if (OKNewerAppMinimum(@(path)) && OKClaim(pid)) {
             NSUInteger moved = 0;
             NSString *err = OKCompatPrepare(pid, path, syms, &moved);
+            if (!err && strstr(path, ".appex/")) OKMoreMemory(pid, @(path));
             task_resume(task);
             OKLogExtension(path, err ?: [NSString stringWithFormat:@"started, %lu iOS features added", (unsigned long)moved], log);
         } else task_resume(task);
@@ -536,7 +711,7 @@ static void OKWakeExtensions(void) {
 }
 
 // Watch launchd's new processes until 1.5 s after the last announcement.
-static void OKCatchExtensions(int announced, int watching, NSSet *syms, void (^log)(NSString *)) {
+static void OKCatchExtensions(int announced, int watching, OKNames *syms, void (^log)(NSString *)) {
     pid_t pids[2048];
     NSMutableIndexSet *known = nil;
     int again = 0, q = OKLaunches();
@@ -577,7 +752,7 @@ static void OKCatchExtensions(int announced, int watching, NSSet *syms, void (^l
 static void *OKExtensionThread(void *unused) {
     pthread_setname_np("extensions");
     OKRealTime();
-    NSSet *syms = nil;
+    OKNames *syms = nil;
     for (;;) @autoreleasepool {
         dispatch_semaphore_wait(gExt.wake, DISPATCH_TIME_FOREVER);
         if (syms || (syms = OKCompatSymbols())) OKCatchExtensions(gExt.announced, gExt.watching, syms, gExt.log);
@@ -585,17 +760,18 @@ static void *OKExtensionThread(void *unused) {
     return NULL;
 }
 
-// Apps that iOS started ahead of time, and that the service before this one was still waiting for: opened now, they'd stop
-// at their first missing function. None of their own code has run yet, so end them and let iOS start them again.
+// Apps that iOS started ahead of time and froze while they loaded. The service before this one may still have been waiting
+// for them, and an update has replaced the library they were given: opened now, they'd crash. None of their own code has
+// run yet, so end them and let iOS start them again.
 static void OKEndFrozen(void (^log)(NSString *)) {
     pid_t pids[2048];
     int n = proc_listpids(OK_PROC_PPID_ONLY, 1, pids, sizeof pids) / (int)sizeof(pid_t);
     for (int i = 0; i < n; i++) @autoreleasepool {
-        char path[4096] = {0}; task_t task = MACH_PORT_NULL; mach_vm_address_t at = 0; mach_vm_size_t got = 0; uint32_t count = 0;
+        char path[4096] = {0}; task_t task = MACH_PORT_NULL; mach_vm_address_t at = 0; mach_vm_size_t got = 0; struct dyld_all_image_infos info = {0};
         if (proc_pidpath(pids[i], path, sizeof path) <= 0 || !strstr(path, "/Bundle/Application/") || !OKNewerAppMinimum(@(path)) || task_for_pid(mach_task_self(), pids[i], &task)) continue;
-        // dyld lists itself and the program first, and everything else once it has loaded that.
-        if (OKDyldInfo(task, &at), at && !mach_vm_read_overwrite(task, at + offsetof(struct dyld_all_image_infos, infoArrayCount), 4, (mach_vm_address_t)&count, &got) && count <= 2) {
-            log([NSString stringWithFormat:@"newer-iOS app %s: was waiting to be opened (%u), ended", strrchr(path, '/') + 1, count]);
+        // libSystem comes before everything of the app's.
+        if (OKDyldInfo(task, &at), at && !mach_vm_read_overwrite(task, at, offsetof(struct dyld_all_image_infos, dyldImageLoadAddress), (mach_vm_address_t)&info, &got) && !info.libSystemInitialized) {
+            log([NSString stringWithFormat:@"newer-iOS app %s: was waiting to be opened (%u), ended", strrchr(path, '/') + 1, info.infoArrayCount]);
             kill(pids[i], SIGKILL);
         }
         mach_port_deallocate(mach_task_self(), task);
@@ -617,7 +793,9 @@ void OKCompatWatch(void (^log)(NSString *)) {
     pthread_t th;
     if (pthread_create(&th, NULL, OKExtensionThread, NULL) == 0) {
         pthread_detach(th);
-        notify_register_dispatch(OK_NOTIFY_COMPAT_EXT, &ext, q, ^(int t) { dispatch_semaphore_signal(gExt.wake); OKWakeExtensions(); });
+        // And one for this: the queue above is taken for half a second after an app starts, just when many start their extensions.
+        dispatch_queue_t x = dispatch_queue_create("com.okasi.okctl.extensions", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+        notify_register_dispatch(OK_NOTIFY_COMPAT_EXT, &ext, x, ^(int t) { dispatch_semaphore_signal(gExt.wake); OKWakeExtensions(); });
     }
     notify_register_check(OK_NOTIFY_COMPAT_READY, &ready);
     notify_set_state(ready, (uint64_t)getpid());
@@ -637,7 +815,7 @@ static NSString *OKDemangle(NSString *s) {
 }
 
 // What one program or framework needs from iOS that this one lacks. NO if it can't be read.
-static BOOL OKMissing(NSString *exe, NSSet *syms, NSMutableSet *added, NSMutableSet *missing) {
+static BOOL OKMissing(NSString *exe, OKNames *syms, NSMutableSet *added, NSMutableSet *missing) {
     NSData *d = [NSData dataWithContentsOfFile:exe options:NSDataReadingMappedAlways error:nil];
     const uint8_t *m = d.bytes; const struct mach_header_64 *h = (const void *)m;
     OKTables t; NSMutableArray<NSString *> *libs = [NSMutableArray array];
@@ -655,7 +833,7 @@ static BOOL OKMissing(NSString *exe, NSSet *syms, NSMutableSet *added, NSMutable
             if (!handles[lib]) handles[lib] = @((uintptr_t)dlopen(lib.UTF8String, RTLD_LAZY));
             void *hd = (void *)[handles[lib] unsignedLongValue];
             if ((hd && dlsym(hd, n + 1)) || dlsym(RTLD_DEFAULT, n + 1)) return 0;
-            [([syms containsObject:@(n)] ? added : missing) addObject:@(n)];
+            [(OKHasName(syms, n) ? added : missing) addObject:@(n)];
             return 0;
         };
         ok &= i == 2 ? OKRewriteChained(b, t.size[i], f) : OKRewriteOpcodes(b, t.size[i], f);
@@ -677,7 +855,7 @@ static NSArray<NSString *> *OKFrameworks(NSString *app) {
 }
 
 // One app or extension bundle. NO if this iOS is new enough for it.
-static BOOL OKCompatReport(NSString *app, NSString *indent, NSSet *syms, int verbose) {
+static BOOL OKCompatReport(NSString *app, NSString *indent, OKNames *syms, int verbose) {
     NSString *name = [NSDictionary dictionaryWithContentsOfFile:[app stringByAppendingPathComponent:@"Info.plist"]][@"CFBundleExecutable"];
     NSString *exe = [app stringByAppendingPathComponent:name ?: @"?"];
     NSString *min = OKNewerAppMinimum(exe);
@@ -693,7 +871,7 @@ static BOOL OKCompatReport(NSString *app, NSString *indent, NSSet *syms, int ver
 
 int OKCompatCLI(int verbose) {
     if (!OKCompatSupported()) { printf("only needed and supported on iOS 16\n"); return 0; }
-    NSSet *syms = OKCompatSymbols();
+    OKNames *syms = OKCompatSymbols();
     NSFileManager *fm = NSFileManager.defaultManager;
     NSString *root = @"/var/containers/Bundle/Application";
     // What the app will have loaded next to its own libraries (see OKCompatPrepare).

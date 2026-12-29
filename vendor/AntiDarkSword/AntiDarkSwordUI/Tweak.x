@@ -8,7 +8,11 @@
 #include <stdatomic.h>
 #include <objc/runtime.h>
 #include <mach-o/dyld.h>
+#include <string.h>
+#include <dlfcn.h>
+#import <substrate.h>
 
+#import "../ADSUserAgents.h"
 #import "../ADSLogging.h"
 #import "../ADSPaths.h"
 
@@ -47,6 +51,50 @@
 
 // Set in %ctor when the current process is an app extension; holds the parent app bundle ID.
 static NSString *currentExtensionParentBundleID = nil;
+
+static NSString *ads_prefs_path(void);
+
+// Of the file only what this process can need: the general settings, and the entries for its
+// bundle ID, its name and the app it is an extension of. The file has rules for a hundred
+// apps, and making objects of them all took every app 1.3 ms at its start.
+static NSDictionary *ads_read_own(NSString *path) {
+    static Boolean (*filtered)(CFAllocatorRef, CFDataRef, CFOptionFlags, CFSetRef, CFPropertyListRef *, CFErrorRef *);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ filtered = dlsym(RTLD_DEFAULT, "_CFPropertyListCreateFiltered"); });
+    NSData *data = filtered ? [NSData dataWithContentsOfFile:path] : nil;
+    if (data) {
+        NSMutableSet *keys = [NSMutableSet setWithObjects:
+            @"enabled", @"autoProtectLevel", @"activeCustomDaemonIDs", @"customDaemonIDs", @"disabledPresetRules",
+            @"restrictedApps", @"selectedUAPreset", @"customUAString", @"globalUASpoofingEnabled",
+            @"globalDisableJIT", @"globalDisableJIT15", @"globalDisableJS", @"globalDisableMedia", @"globalDisableRTC",
+            @"globalDisableFileAccess", @"globalDisableIMessageDL", @"globalBlockRemoteContent", @"globalBlockRiskyAttachments", nil];
+        NSString *ids[] = { [[NSBundle mainBundle] bundleIdentifier], [[NSProcessInfo processInfo] processName], currentExtensionParentBundleID };
+        for (int i = 0; i < 3; i++) {
+            if (!ids[i].length) continue;
+            [keys addObject:[@"TargetRules_" stringByAppendingString:ids[i]]];
+            [keys addObject:[@"restrictedApps-" stringByAppendingString:ids[i]]];
+        }
+        CFPropertyListRef own = NULL;
+        Boolean ok = filtered(NULL, (__bridge CFDataRef)data, kCFPropertyListImmutable, (__bridge CFSetRef)keys, &own, NULL);
+        id prefs = CFBridgingRelease(own);
+        if (ok && [prefs isKindOfClass:[NSDictionary class]] && [prefs count]) return prefs;
+    }
+    return [NSDictionary dictionaryWithContentsOfFile:path];
+}
+
+// The saved settings. Falls back to CFPreferences for Roothide installs and fresh
+// installs where the plist has not yet been flushed to disk.
+static NSDictionary *ads_read_prefs(void) {
+    NSDictionary *prefs = ads_read_own(ads_prefs_path());
+    if (prefs) return prefs;
+    CFArrayRef keyList = CFPreferencesCopyKeyList(CFSTR("com.eolnmsuk.antidarkswordprefs"),
+                                                  kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (!keyList) return nil;
+    CFDictionaryRef dict = CFPreferencesCopyMultiple(keyList, CFSTR("com.eolnmsuk.antidarkswordprefs"),
+                                                     kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFRelease(keyList);
+    return (__bridge_transfer NSDictionary *)dict;
+}
 
 static NSString *ads_prefs_path(void) {
     NSString *mobile = ADSMobilePreferencesPath();
@@ -269,13 +317,13 @@ static void injectUAScript(WKUserContentController *ucc) {
          "d(n,'appVersion', {get:function(){return %@},configurable:true});"
          "d(n,'platform',   {get:function(){return %@},configurable:true});"
          "d(n,'vendor',     {get:function(){return %@},configurable:true});"
-         "try{var ud={brands:%@,mobile:%@,platform:%@,"
+         "if(/Chrome\\//.test(n.userAgent))try{var ud={brands:%@,mobile:%@,platform:%@,"
          "getHighEntropyValues:function(h){return Promise.resolve({});}};"
          "d(n,'userAgentData',{get:function(){return ud;},configurable:true});}catch(e){}"
          "})();",
         jsonUA, jsonAppVersion, platform, vendor, uadBrands, uadMobile, uadPlatform];
 
-    WKUserScript *script = [[WKUserScript alloc]
+    WKUserScript *script = [[%c(WKUserScript) alloc]
         initWithSource:jsSource
          injectionTime:WKUserScriptInjectionTimeAtDocumentStart
       forMainFrameOnly:NO];
@@ -314,7 +362,7 @@ static void ads_compile_content_blocker_once(void) {
              "\"resource-type\":[\"image\",\"style-sheet\",\"script\","
              "\"font\",\"media\",\"svg-document\",\"raw\"]},"
              "\"action\":{\"type\":\"block\"}}]";
-        [WKContentRuleListStore.defaultStore
+        [[%c(WKContentRuleListStore) defaultStore]
             compileContentRuleListForIdentifier:@"com.eolnmsuk.ads.remoteblock"
             encodedContentRuleList:blockRules
             completionHandler:^(WKContentRuleList *list, NSError *err) {
@@ -343,14 +391,6 @@ static void applyWebKitMitigations(WKWebViewConfiguration *configuration) {
     if (applyDisableJIT && [configuration respondsToSelector:@selector(defaultWebpagePreferences)]) {
         if ([configuration.defaultWebpagePreferences respondsToSelector:@selector(setLockdownModeEnabled:)])
             [(id)configuration.defaultWebpagePreferences setLockdownModeEnabled:YES];
-    }
-
-    if ((applyDisableJIT15 || applyDisableJIT) && [configuration respondsToSelector:@selector(processPool)]) {
-        if ([configuration.processPool respondsToSelector:@selector(_configuration)]) {
-            id poolConfig = [(id)configuration.processPool _configuration];
-            if ([poolConfig respondsToSelector:@selector(setJITEnabled:)])
-                [(id)poolConfig setJITEnabled:NO];
-        }
     }
 
     if (applyDisableMedia) {
@@ -386,27 +426,37 @@ static void applyWebKitMitigations(WKWebViewConfiguration *configuration) {
     if (shouldSpoofUA) injectUAScript(configuration.userContentController);
 }
 
-static void loadPrefs() {
+// The iOS SDK ships no xpc headers; these two are all that is used.
+typedef void *ads_xpc_object_t;
+extern void xpc_dictionary_set_bool(ads_xpc_object_t xdict, const char *key, bool value);
+extern void xpc_dictionary_set_string(ads_xpc_object_t xdict, const char *key, const char *string);
+
+// The JIT: WebKit starts each web process with a bootstrap message, and "disable-jit" in it keeps
+// that process to the interpreter (no DFG/FTL, no WebAssembly). WebKit adds it only when the
+// pool's configuration says so. That configuration can't be changed afterwards: -[WKProcessPool
+// _configuration] returns a copy, so setJITEnabled: on it did nothing. Add the key to the message
+// instead. The message is written in the app's own process, before the web process exists.
+static void (*ads_orig_xpc_dictionary_set_string)(ads_xpc_object_t, const char *, const char *);
+static void ads_xpc_dictionary_set_string(ads_xpc_object_t dict, const char *key, const char *value) {
+    ads_orig_xpc_dictionary_set_string(dict, key, value);
+    if ((applyDisableJIT || applyDisableJIT15) && key && value &&
+        strcmp(key, "message-name") == 0 && strcmp(value, "bootstrap") == 0)
+        xpc_dictionary_set_bool(dict, "disable-jit", true);
+}
+
+static void adsHookJITOnce(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        MSHookFunction((void *)xpc_dictionary_set_string, (void *)ads_xpc_dictionary_set_string,
+                       (void **)&ads_orig_xpc_dictionary_set_string);
+    });
+}
+
+static void loadPrefs(NSDictionary *prefs) {
     BOOL expected = NO;
     if (!atomic_compare_exchange_strong(&prefsLoaded, &expected, YES)) return;
 
-    NSDictionary *prefs = nil;
-    NSString *prefsFilePath = ads_prefs_path();
-    if ([[NSFileManager defaultManager] fileExistsAtPath:prefsFilePath])
-        prefs = [NSDictionary dictionaryWithContentsOfFile:prefsFilePath];
-
-    if (!prefs || ![prefs isKindOfClass:[NSDictionary class]]) {
-        CFArrayRef keyList = CFPreferencesCopyKeyList(CFSTR("com.eolnmsuk.antidarkswordprefs"),
-                                                      kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        if (keyList) {
-            CFDictionaryRef dict = CFPreferencesCopyMultiple(keyList, CFSTR("com.eolnmsuk.antidarkswordprefs"),
-                                                             kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-            if (dict) prefs = (__bridge_transfer NSDictionary *)dict;
-            CFRelease(keyList);
-        }
-    }
-
-    NSInteger autoProtectLevel      = 1;
+    NSInteger autoProtectLevel      = 2;
     NSArray  *activeCustomDaemonIDs = @[];
     NSArray  *disabledPresetRules   = @[];
     NSMutableArray *restrictedAppsArray = [NSMutableArray array];
@@ -436,7 +486,7 @@ static void loadPrefs() {
         globalBlockRiskyAttachments = [prefs[@"globalBlockRiskyAttachments"] respondsToSelector:@selector(boolValue)]
                                       ? [prefs[@"globalBlockRiskyAttachments"] boolValue] : NO;
         autoProtectLevel            = [prefs[@"autoProtectLevel"] respondsToSelector:@selector(integerValue)]
-                                      ? [prefs[@"autoProtectLevel"] integerValue] : 1;
+                                      ? MAX(2, [prefs[@"autoProtectLevel"] integerValue]) : 2;   // the old first level is gone
 
         id customDaemonIDsRaw = prefs[@"activeCustomDaemonIDs"] ?: prefs[@"customDaemonIDs"];
         if ([customDaemonIDsRaw isKindOfClass:[NSArray class]]) activeCustomDaemonIDs = customDaemonIDsRaw;
@@ -445,10 +495,7 @@ static void loadPrefs() {
         if ([disabledPresetRaw isKindOfClass:[NSArray class]]) disabledPresetRules = disabledPresetRaw;
 
         id presetUARaw = prefs[@"selectedUAPreset"];
-        NSString *presetUA = [presetUARaw isKindOfClass:[NSString class]] ? presetUARaw : nil;
-        if (!presetUA || [presetUA isEqualToString:@"NONE"]) {
-            presetUA = @"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
-        }
+        NSString *presetUA = ads_current_ua(presetUARaw);
 
         id manualUARaw = prefs[@"customUAString"];
         NSString *manualUA = [manualUARaw isKindOfClass:[NSString class]] ? manualUARaw : @"";
@@ -456,7 +503,7 @@ static void loadPrefs() {
         if ([presetUA isEqualToString:@"CUSTOM"]) {
             NSString *trimmedUA = [manualUA stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
             customUAString = (trimmedUA.length > 0) ? trimmedUA
-                : @"Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+                : ADS_DEFAULT_UA;
         } else {
             customUAString = presetUA;
         }
@@ -516,8 +563,9 @@ static void loadPrefs() {
 
     if (currentProcessRestricted && isPresetMatch) {
         BOOL isIOS16OrGreater = [[NSProcessInfo processInfo] operatingSystemVersion].majorVersion >= 16;
-        disableJIT   = isIOS16OrGreater;
-        disableJIT15 = !isIOS16OrGreater;
+        // The JIT is off only at the highest level: web pages run several times slower without it.
+        disableJIT   = isIOS16OrGreater && autoProtectLevel >= 3;
+        disableJIT15 = !isIOS16OrGreater && autoProtectLevel >= 3;
         disableJS    = !isIOS16OrGreater;
 
         // com.apple.Passbook included for BLASTPASS (PassKit attachment) mitigation.
@@ -634,6 +682,8 @@ static void loadPrefs() {
     }
 }
 
+static void adsHookIfActive(void);
+
 static void reloadPrefsNotification(CFNotificationCenterRef center __unused,
                                     void *observer __unused,
                                     CFStringRef name __unused,
@@ -643,7 +693,8 @@ static void reloadPrefsNotification(CFNotificationCenterRef center __unused,
     // rather than retaining a stale or removed UA script.
     adsUAGeneration++;
     prefsLoaded = NO;
-    loadPrefs();
+    loadPrefs(ads_read_prefs());
+    adsHookIfActive();
 }
 
 %hook WKWebViewConfiguration
@@ -797,18 +848,22 @@ static void reloadPrefsNotification(CFNotificationCenterRef center __unused,
 }
 %end
 
-%hookf(JSValueRef, JSEvaluateScript, JSContextRef ctx, JSStringRef script, JSObjectRef thisObject, JSStringRef sourceURL, int startingLineNumber, JSValueRef *exception) {
+static JSStringRef (*adsJSString)(const char *);
+static JSValueRef (*adsJSMakeString)(JSContextRef, JSStringRef);
+static void (*adsJSRelease)(JSStringRef);
+static JSValueRef (*adsOrigEvaluate)(JSContextRef, JSStringRef, JSObjectRef, JSStringRef, int, JSValueRef *);
+static JSValueRef adsEvaluate(JSContextRef ctx, JSStringRef script, JSObjectRef thisObject, JSStringRef sourceURL, int startingLineNumber, JSValueRef *exception) {
     if (applyDisableJS) {
         // Populate exception so callers receive a meaningful error rather than a NULL return
         // with a NULL exception pointer (undefined behaviour in the JSC C API).
         if (ctx && exception) {
-            JSStringRef msg = JSStringCreateWithUTF8CString("Script execution blocked by AntiDarkSword");
-            *exception = JSValueMakeString(ctx, msg);
-            JSStringRelease(msg);
+            JSStringRef msg = adsJSString("Script execution blocked by AntiDarkSword");
+            *exception = adsJSMakeString(ctx, msg);
+            adsJSRelease(msg);
         }
         return NULL;
     }
-    return %orig(ctx, script, thisObject, sourceURL, startingLineNumber, exception);
+    return adsOrigEvaluate(ctx, script, thisObject, sourceURL, startingLineNumber, exception);
 }
 
 // UI-layer iMessage mitigations: second layer on top of daemon-level IMCore hooks.
@@ -863,6 +918,29 @@ static void reloadPrefsNotification(CFNotificationCenterRef center __unused,
 }
 %end
 
+// WebKit is not linked: this tweak loads into every app, widget and view service, and linking it
+// made each of them load WebKit and 81 more libraries (5 ms and their memory) for nothing.
+// It is loaded, and everything hooked, once a rule applies to this process: at its start, before
+// the app can make a web view, or when a setting changes.
+static void adsHookIfActive(void) {
+    if (!(applyDisableJIT || applyDisableJIT15 || applyDisableJS || applyDisableMedia || applyDisableRTC ||
+          applyDisableFileAccess || applyDisableIMessageDL || applyBlockRemoteContent ||
+          applyBlockRiskyAttachments || shouldSpoofUA)) return;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        if (!dlopen("/System/Library/Frameworks/WebKit.framework/WebKit", RTLD_NOW))
+            ADSLog(@"[WARN] WebKit did not load: %s", dlerror());
+        %init;
+        void *jsc = dlopen("/System/Library/Frameworks/JavaScriptCore.framework/JavaScriptCore", RTLD_NOW);
+        void *evaluate = jsc ? dlsym(jsc, "JSEvaluateScript") : NULL;
+        adsJSString     = jsc ? dlsym(jsc, "JSStringCreateWithUTF8CString") : NULL;
+        adsJSMakeString = jsc ? dlsym(jsc, "JSValueMakeString") : NULL;
+        adsJSRelease    = jsc ? dlsym(jsc, "JSStringRelease") : NULL;
+        if (evaluate && adsJSString && adsJSMakeString && adsJSRelease)
+            MSHookFunction(evaluate, (void *)adsEvaluate, (void **)&adsOrigEvaluate);
+    });
+}
+
 %ctor {
 
     NSString *bundleID    = [[NSBundle mainBundle] bundleIdentifier] ?: @"";
@@ -903,28 +981,15 @@ static void reloadPrefsNotification(CFNotificationCenterRef center __unused,
 
     NSString *path = [[NSBundle mainBundle] bundlePath] ?: @"";
 
-    // Read prefs early — used by both the extension gate and the manual-override check below.
-    // Falls back to CFPreferences for Roothide installs and fresh installs where the plist
-    // has not yet been flushed to disk.
-    NSDictionary *earlyPrefs = [NSDictionary dictionaryWithContentsOfFile:ads_prefs_path()];
-    if (!earlyPrefs) {
-        CFArrayRef keyList = CFPreferencesCopyKeyList(CFSTR("com.eolnmsuk.antidarkswordprefs"),
-                                                      kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        if (keyList) {
-            CFDictionaryRef dict = CFPreferencesCopyMultiple(keyList, CFSTR("com.eolnmsuk.antidarkswordprefs"),
-                                                             kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-            if (dict) earlyPrefs = (__bridge_transfer NSDictionary *)dict;
-            CFRelease(keyList);
-        }
-    }
+    // Read once per start: for the extension gate, the manual-override check and loadPrefs.
+    currentExtensionParentBundleID = ads_parent_bundle_id_for_appex();   // first: its entries are read too
+    NSDictionary *earlyPrefs = ads_read_prefs();
 
     // App extension gate: Apple NSEs pass unconditionally (zero-click primary surface).
     // All other extensions require the parent app to be a protected target — share extensions,
     // notification content extensions, and iMessage app extensions of tier1/tier2 apps carry
     // the same web-content and attachment attack surface as their parent.
     if ([path hasSuffix:@".appex"]) {
-        currentExtensionParentBundleID = ads_parent_bundle_id_for_appex();
-
         static NSArray *allowedNSEBundleIDs;
         static dispatch_once_t nseOnce;
         dispatch_once(&nseOnce, ^{
@@ -938,7 +1003,7 @@ static void reloadPrefsNotification(CFNotificationCenterRef center __unused,
             NSString *parentID  = currentExtensionParentBundleID;
             BOOL parentProtected = NO;
             if (parentID.length > 0) {
-                NSInteger lvl = [earlyPrefs[@"autoProtectLevel"] integerValue] ?: 1;
+                NSInteger lvl = MAX(2, [earlyPrefs[@"autoProtectLevel"] integerValue]);
                 parentProtected = [ads_tier1_ids() containsObject:parentID] ||
                                   (lvl >= 2 && [ads_tier2_ids() containsObject:parentID]);
                 if (!parentProtected) {
@@ -955,7 +1020,8 @@ static void reloadPrefsNotification(CFNotificationCenterRef center __unused,
         }
     }
 
-    BOOL isUserApp       = [path localizedCaseInsensitiveContainsString:@"/Containers/Bundle/Application/"];
+    // Not localizedCaseInsensitiveContainsString: the first use of it in a process loads the locale's data.
+    BOOL isUserApp       = [path rangeOfString:@"/Containers/Bundle/Application/" options:NSCaseInsensitiveSearch].location != NSNotFound;
     BOOL isSystemOrJBApp = [path containsString:@"/Applications/"];
 
     NSArray *allowedServices = @[
@@ -986,8 +1052,10 @@ static void reloadPrefsNotification(CFNotificationCenterRef center __unused,
 
     if (!isUserApp && !isSystemOrJBApp && !isAllowedService && !isManualOverride) return;
 
-    loadPrefs();
+    loadPrefs(earlyPrefs);
+    adsHookIfActive();
     ADSLog(@"[INIT] AntiDarkSwordUI loaded into: %@", processName);
+    if (applyDisableJIT || applyDisableJIT15) adsHookJITOnce();   // before the first web view starts a process
 
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,
         (CFNotificationCallback)reloadPrefsNotification,

@@ -77,24 +77,34 @@ static BOOL OKLayerPaused(CALayer *l) {
 // share sheets). Read on launch; open apps pick up a change when relaunched.
 static NSArray *gThemes;
 static NSSet *gThemeBundles;
-static NSDictionary *gThemeIcons;
 static NSCache *gThemeCache;
 static UIImage *gThemeMask;
-static BOOL gThemeDark;   // a dark theme: its white icons are darkened
+
+// Both only once an app draws an app icon: going through a theme's files takes 2 ms, and most apps never do.
+static NSDictionary *OKThemeAppIcons(void) {
+    static NSDictionary *icons;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ icons = OKThemeIndex(gThemes); });
+    return icons;
+}
+static BOOL OKThemeDark(void) {   // a dark theme: its white icons are darkened
+    static BOOL dark;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ dark = gThemes.count && OKThemeIsDark(gThemes[0], OKThemeInfo(gThemes[0])); });
+    return dark;
+}
 
 static void OKLoadThemes(void) {
     gThemes = OKEnabledThemes(OKReadPrefs());
+    if (!gThemes.count) return;
     gThemeBundles = OKThemeBundleIDs(gThemes);
-    gThemeIcons = OKThemeIndex(gThemes);
     gThemeCache = [NSCache new];
-    gThemeMask = nil;
-    gThemeDark = gThemes.count && OKThemeIsDark(gThemes[0], OKThemeInfo(gThemes[0]));
 }
 
 // A dark theme's white icon (Gmail, …) in the theme's dark style (cached);
 // any other icon is returned as it is.
 static UIImage *OKDarkAppIcon(NSString *bid, UIImage *img) {
-    if (!gThemeDark || !img || !bid) return img;
+    if (!img || !bid || !OKThemeDark()) return img;
     NSString *key = [NSString stringWithFormat:@"dark/%@/%p/%.0fx%.0f@%.0f", bid, img.CGImage, img.size.width, img.size.height, img.scale];
     id hit = [gThemeCache objectForKey:key];
     if (hit) return hit == NSNull.null ? img : hit;
@@ -120,7 +130,7 @@ static UIImage *OKThemeBundleImage(NSBundle *bundle, NSString *name) {
 
 // An app's themed icon, drawn at the requested size in the theme's shape.
 static UIImage *OKThemeAppIcon(NSString *bid, CGFloat side, CGFloat scale) {
-    NSArray *e = bid ? gThemeIcons[bid] : nil;
+    NSArray *e = bid ? OKThemeAppIcons()[bid] : nil;
     if (!e || side <= 0) return nil;
     NSString *key = [NSString stringWithFormat:@"icon/%@/%.0f/%.0f", bid, side, scale];
     UIImage *hit = [gThemeCache objectForKey:key];
@@ -200,7 +210,7 @@ static NSString *OKSettingsIconName(NSString *ident, NSString *title) {
                  @"NOTES": @"Notes", @"REMINDERS": @"Reminders", @"VOICE_MEMOS": @"VoiceMemos", @"MESSAGES": @"Messages",
                  @"FACETIME": @"FaceTime", @"SAFARI": @"Safari", @"WEATHER": @"Weather", @"TRANSLATE": @"Translate",
                  @"MAPS": @"Maps", @"COMPASS": @"Compass", @"MEASURE": @"Measure", @"HEALTH": @"Health", @"CAMERA": @"Camera",
-                 @"GAMECENTER": @"GameCenter", @"MUSIC": @"Music", @"TV": @"TVApp", @"BOOKS": @"Books", @"PODCASTS": @"Podcasts",
+                 @"GAMECENTER": @"GameCenter", @"MUSIC": @"Music", @"TV": @"TVApp", @"TVAPP": @"TVApp", @"BOOKS": @"Books", @"IBOOKS": @"Books", @"PODCASTS": @"Podcasts",
                  @"STOCKS": @"Stocks", @"SHORTCUTS": @"Shortcuts", @"MAIL": @"Mail", @"PASSBOOK": @"Wallet", @"WALLET": @"Wallet",
                  @"FILES": @"Files", @"PERSONAL_HOTSPOT": @"PersonalHotspot", @"INTERNET_TETHERING": @"PersonalHotspot",
                  @"NEWS": @"News", @"FITNESS": @"com.apple.Fitness", @"HOME": @"com.apple.Home", @"CALCULATOR": @"com.apple.calculator",
@@ -214,7 +224,7 @@ static UIImage *OKThemeSettingsIcon(PSSpecifier *spec, UIImage *orig) {
     NSString *ident = spec.identifier;
     if (!ident.length) return nil;
     CGSize size = orig.size.width > 0 ? orig.size : CGSizeMake(29, 29);
-    if ([ident containsString:@"."] && gThemeIcons[ident])   // an app's row
+    if ([ident containsString:@"."] && OKThemeAppIcons()[ident])   // an app's row
         return OKThemeAppIcon(ident, size.width, orig.scale);
     NSString *title = [spec respondsToSelector:@selector(name)] ? [spec valueForKey:@"name"] : nil;
     NSBundle *pui = [NSBundle bundleWithIdentifier:@"com.apple.preferences-ui-framework"];
@@ -233,6 +243,25 @@ static UIImage *OKThemeSettingsIcon(PSSpecifier *spec, UIImage *orig) {
 - (void)setIcon:(UIImage *)icon {
     UIImage *t = icon ? OKThemeSettingsIcon([self specifier], icon) : nil;
     %orig(t ?: icon);
+}
+%end
+%end
+
+// Rows with room for two lines (Privacy & Security, Home Screen) don't show the icon
+// they're given: they take the row's own again each time they're drawn.
+@interface PSMultilineTableCell : PSTableCell
+@end
+%group ThemeSettingsMultiline
+%hook PSMultilineTableCell
+- (void)updateConfigurationUsingState:(UICellConfigurationState *)state {
+    %orig;
+    UIListContentConfiguration *c = (id)self.contentConfiguration;
+    if (![c isKindOfClass:UIListContentConfiguration.class] || !c.image) return;
+    UIImage *t = OKThemeSettingsIcon([self specifier], c.image);
+    if (!t) return;
+    c = [c copy];
+    c.image = t;
+    self.contentConfiguration = c;
 }
 %end
 %end
@@ -279,7 +308,12 @@ static void OKVersion(NSDictionary *prefs) {
             if ([[NSBundle mainBundle].bundleIdentifier isEqualToString:@"com.apple.Preferences"]
                 && [NSClassFromString(@"PSTableCell") instancesRespondToSelector:@selector(setIcon:)]
                 && [NSClassFromString(@"PSTableCell") instancesRespondToSelector:@selector(specifier)])
+            {
                 %init(ThemeSettings);
+                if ([NSClassFromString(@"PSMultilineTableCell") isSubclassOfClass:NSClassFromString(@"PSTableCell")]
+                    && [NSClassFromString(@"PSMultilineTableCell") instancesRespondToSelector:@selector(updateConfigurationUsingState:)])
+                    %init(ThemeSettingsMultiline);
+            }
         }
     }
 

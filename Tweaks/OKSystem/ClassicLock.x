@@ -5,6 +5,9 @@
 // The bars belong to the main page because iOS already fades that page out for
 // the passcode and charging screens, and moves it when swiping to the camera
 // or Today, so none of that has to be followed here.
+//
+// Notification Centre is the same screen, pulled down while the phone is unlocked:
+// there everything stays iOS's own.
 
 #import <UIKit/UIKit.h>
 #import <AudioToolbox/AudioToolbox.h>
@@ -12,6 +15,7 @@
 #include <notify.h>
 #import "../../Shared/OKPrefs.h"
 #import "../../Shared/OKHook.h"
+#import "../../Shared/OKSounds.h"
 #import "ClassicLockView.h"
 
 @interface CSCoverSheetView : UIView
@@ -36,6 +40,12 @@
 - (SBFUserAuthenticationController *)_userAuthController;
 - (BOOL)unlockUIFromSource:(int)source withOptions:(id)options;
 - (void)setPasscodeVisible:(BOOL)visible animated:(BOOL)animated;
+- (BOOL)isUILocked;
+@end
+
+@interface SBCoverSheetPresentationManager : NSObject
++ (instancetype)sharedInstance;
+- (BOOL)hasBeenDismissedSinceKeybagLock;
 @end
 
 @protocol OKInvalidatable
@@ -50,6 +60,7 @@
 static os_log_t cLog;
 static BOOL cCanStayAwake;
 static BOOL cOn;
+static BOOL cLocked = YES;    // this screen is the Lock Screen, not Notification Centre
 static __weak CSCoverSheetView *cCover;
 static __weak CSMainPageView *cPage;
 static __weak CSCombinedListViewController *cList;
@@ -74,34 +85,57 @@ static void CHide(UIView *v, BOOL hide) {
     }
 }
 
+static int cBlanked;          // hasBlankedScreen: its state is 1 while the screen is dark
+void OKClassicHUDCoverChanged(void);
+void OKClassicBarCoverChanged(void);
+
+static BOOL CShown(void) { return cOn && cLocked; }
+
 static void CHideStockViews(CSCoverSheetView *cover) {
     // The clock, date and widgets; before iOS 16 there may be no clipping view around them.
-    CHide(CValue(cover, @"_dateTimeClippingView") ?: CValue(cover, @"dateView"), cOn);
+    CHide(CValue(cover, @"_dateTimeClippingView") ?: CValue(cover, @"dateView"), CShown());
     // Torch and camera buttons, page dots, "Press home to open" and the Home indicator.
-    for (NSString *key in @[ @"quickActionsView", @"fixedFooterView", @"teachableMomentsContainerView" ]) CHide(CValue(cover, key), cOn);
+    for (NSString *key in @[ @"quickActionsView", @"fixedFooterView", @"teachableMomentsContainerView" ]) CHide(CValue(cover, key), CShown());
     // The padlock sits where the clock is now, but Face ID needs it on the passcode screen.
     BOOL passcode = [[[%c(SBLockScreenManager) sharedInstance] coverSheetViewController] isPasscodeLockVisible];
-    CHide(CValue(cover, @"proudLockContainerView"), cOn && !passcode);
+    CHide(CValue(cover, @"proudLockContainerView"), CShown() && !passcode);
 }
 
 static void CResetSoon(double seconds) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [cView resetAnimated:YES]; });
 }
 
-// iOS 6's unlock sound, which iOS no longer has. Being a UI sound it obeys the
+// iOS 6's unlock sound, which iOS no longer has: the original once classicSounds
+// has had it downloaded, until then one of our own. Being a UI sound it obeys the
 // silent switch and ringer volume, but Lock Sound has to be checked here: iOS
 // only does that for its own sounds.
+static BOOL cSounds;          // classicSounds is on and its files are there
+static SystemSoundID cSound;
+static NSString *cSoundFile;
+static double cPlayed;
+static void CLoadUnlock(void) {
+    @synchronized (cLog) {
+        NSString *file = cSounds ? OK_CLASSIC_UNLOCK : @"/var/jb/usr/share/okasikit/unlock.caf";
+        if ([file isEqual:cSoundFile]) return;
+        if (cSound) AudioServicesDisposeSystemSoundID(cSound);
+        cSound = 0;
+        cSoundFile = file;
+        OSStatus err = AudioServicesCreateSystemSoundID((__bridge CFURLRef)[NSURL fileURLWithPath:file], &cSound);
+        if (err) { cSound = 0; os_log_error(cLog, "unlock sound not loaded: %d", (int)err); }
+    }
+}
+
+// Loaded ahead of time: the first unlock would otherwise wait for it.
+static void CLoadUnlockSoon(void) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ CLoadUnlock(); });
+}
+
 static void CPlayUnlock(void) {
-    static SystemSoundID sound;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        NSURL *file = [NSURL fileURLWithPath:@"/var/jb/usr/share/okasikit/unlock.caf"];
-        OSStatus err = AudioServicesCreateSystemSoundID((__bridge CFURLRef)file, &sound);
-        if (err) { sound = 0; os_log_error(cLog, "unlock sound not loaded: %d", (int)err); }
-    });
-    if (!sound) { AudioServicesPlaySystemSound(1100); return; }   // iOS's lock click, which follows Lock Sound itself
+    CLoadUnlock();
+    cPlayed = CACurrentMediaTime();
+    if (!cSound) { AudioServicesPlaySystemSound(1100); return; }   // iOS's lock click, which follows Lock Sound itself
     Boolean set = false, on = CFPreferencesGetAppBooleanValue(CFSTR("lock-unlock"), CFSTR("com.apple.preferences.sounds"), &set);
-    if (on || !set) AudioServicesPlaySystemSound(sound);
+    if (on || !set) AudioServicesPlaySystemSound(cSound);
 }
 
 // The knob was slid all the way. Never a way around the passcode: without
@@ -109,8 +143,8 @@ static void CPlayUnlock(void) {
 static void CUnlock(void) {
     SBLockScreenManager *m = [%c(SBLockScreenManager) sharedInstance];
     if ([[m _userAuthController] isAuthenticated]) {
+        CPlayUnlock();   // first: unlocking keeps the main thread busy, and the sound would come late
         if ([m unlockUIFromSource:17 withOptions:nil]) {   // 17: the Home button
-            CPlayUnlock();
             [cView slideAway];
             CResetSoon(1.2);
         } else {
@@ -147,7 +181,7 @@ static UIEdgeInsets CSafeArea(UIView *v) { return v.window ? v.window.safeAreaIn
 // Solid bars while a notification or the player is scrolled underneath them.
 static void CUpdateCovered(void) {
     UIScrollView *list = [cList notificationListScrollView];
-    if (!cOn || !cView.superview || !list) return;
+    if (!CShown() || !cView.superview || !list) return;
     CGRect b = cView.bounds;
     CGFloat top = [OKClassicLockView topHeightForBounds:b safeArea:CSafeArea(cView)];
     CGFloat bottom = b.size.height - [OKClassicLockView bottomHeightForBounds:b safeArea:CSafeArea(cView)];
@@ -161,6 +195,58 @@ static void CUpdateCovered(void) {
     }
     [cView setTopCovered:underTop bottomCovered:underBottom];
 }
+
+static void CRefresh(void) {
+    [cPage ok_layoutClassicLock];
+    if (cCover) CHideStockViews(cCover);
+    [cList _layoutListView];
+}
+
+BOOL OKClassicOnLockScreen(void) { return cLocked; }
+
+// iOS calls the phone "UI locked" with Notification Centre open too. What differs is that
+// it only locks the phone (lockUIFromSource:) for the Lock Screen, or whether this screen was
+// dismissed since the phone was locked. Neither the dark screen nor the keybag is enough:
+// woken right after the lock button, the screen appears while it's still lit and before
+// the keybag has locked. Unlocking changes nothing here: the bars have to stay while the
+// screen slides away.
+static BOOL cLockedByIOS;     // locked, and not unlocked since
+static void CSetLocked(BOOL locked) {
+    if (locked == cLocked) return;
+    cLocked = locked;
+    if (cOn) CRefresh();
+    OKClassicHUDCoverChanged();
+    OKClassicBarCoverChanged();
+}
+%group ClassicCover
+%hook CSCoverSheetViewController
+- (void)viewWillAppear:(BOOL)animated {
+    uint64_t dark = 0;   // with a passcode asked for only later, a dark screen isn't locked yet
+    notify_get_state(cBlanked, &dark);
+    CSetLocked(cLockedByIOS || dark || ![[%c(SBCoverSheetPresentationManager) sharedInstance] hasBeenDismissedSinceKeybagLock]);
+    %orig;
+}
+%end
+%end
+
+%group ClassicLocking
+%hook SBLockScreenManager
+- (void)lockUIFromSource:(int)source withOptions:(id)options completion:(id)completion {
+    cLockedByIOS = YES;
+    CSetLocked(YES);
+    %orig;
+    if ([self isUILocked]) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (![self isUILocked]) cLockedByIOS = NO;   // iOS didn't lock after all
+    });
+}
+- (BOOL)_finishUIUnlockFromSource:(int)source withOptions:(id)options {
+    BOOL done = %orig;
+    if (done) cLockedByIOS = NO;
+    return done;
+}
+%end
+%end
 
 %group ClassicLock
 
@@ -187,7 +273,7 @@ static void CUpdateCovered(void) {
 %hook CSMainPageView
 %new
 - (void)ok_layoutClassicLock {
-    if (!cOn) { if (cView.superview == self) [cView removeFromSuperview]; return; }
+    if (!CShown()) { if (cView.superview == self) [cView removeFromSuperview]; return; }
     if (self.bounds.size.width < 1) return;
     if (!cView) {
         cView = [[OKClassicLockView alloc] initWithFrame:self.bounds];
@@ -223,7 +309,7 @@ static void CUpdateCovered(void) {
 - (UIEdgeInsets)_listViewDefaultContentInsets {
     UIEdgeInsets i = %orig;
     cList = self;
-    if (!cOn || !self.isViewLoaded) return i;
+    if (!CShown() || !self.isViewLoaded) return i;
     CGRect b = self.view.bounds;
     if (b.size.height < 1) return i;
     i.top = [OKClassicLockView topHeightForBounds:b safeArea:CSafeArea(self.view)] + 8;
@@ -238,19 +324,56 @@ static void CUpdateCovered(void) {
 
 %end
 
+// With the iOS 6 sounds every unlock is heard: with Touch ID, a passcode, or on
+// iOS's own Lock Screen. Sliding has already played it by the time it gets here.
+%group ClassicUnlockSound
+%hook SBLockScreenManager
+- (BOOL)_finishUIUnlockFromSource:(int)source withOptions:(id)options {
+    if (cSounds && [self isUILocked] && CACurrentMediaTime() - cPlayed > 2) CPlayUnlock();   // first, as in CUnlock
+    return %orig;
+}
+%end
+%end
+
+static void CLoadSounds(void) {
+    BOOL on = OKBool(OKReadPrefs(), @"classicSounds") && OKSoundsReady();
+    if (on == cSounds) return;
+    cSounds = on;
+    if (on || cOn) CLoadUnlockSoon();
+}
+
 static void CLoadPrefs(void) {
     BOOL on = OKBool(OKReadPrefs(), @"classicLock");
     if (on == cOn) return;
     cOn = on;
-    [cPage ok_layoutClassicLock];
-    if (cCover) CHideStockViews(cCover);
-    [cList _layoutListView];
+    if (on) CLoadUnlockSoon();
+    CRefresh();
 }
 
 #define CHas(cls, sel, types) OKHasMethod(cLog, cls, @selector(sel), NO, types)
 
 void OKClassicLockInit(NSMutableDictionary *features) {
     cLog = os_log_create("com.okasi.okasikit", "classiclock");
+    if (CHas(@"SBLockScreenManager", isUILocked, "B") && CHas(@"SBLockScreenManager", _finishUIUnlockFromSource:withOptions:, "Bi@")) {
+        %init(ClassicUnlockSound);
+        CLoadSounds();
+        int t;
+        for (NSString *n in @[ @OK_NOTIFY_APPLY, @OK_NOTIFY_SOUNDS ]) notify_register_dispatch(n.UTF8String, &t, dispatch_get_main_queue(), ^(int _) { CLoadSounds(); });
+    }
+    if (CHas(@"CSCoverSheetViewController", viewWillAppear:, "vB")
+        && OKHasMethod(cLog, @"SBCoverSheetPresentationManager", @selector(sharedInstance), YES, "@")
+        && CHas(@"SBCoverSheetPresentationManager", hasBeenDismissedSinceKeybagLock, "B")) {
+        %init(ClassicCover);
+        if (CHas(@"SBLockScreenManager", isUILocked, "B")
+            && CHas(@"SBLockScreenManager", lockUIFromSource:withOptions:completion:, "vi@@")
+            && CHas(@"SBLockScreenManager", _finishUIUnlockFromSource:withOptions:, "Bi@")) %init(ClassicLocking);
+        // Going dark with Notification Centre open: it's the Lock Screen when it wakes.
+        notify_register_dispatch("com.apple.springboard.hasBlankedScreen", &cBlanked, dispatch_get_main_queue(), ^(int t) {
+            uint64_t dark = 0;
+            notify_get_state(t, &dark);
+            if (dark) CSetLocked(YES);
+        });
+    }
     if (!(CHas(@"CSCoverSheetView", layoutSubviews, "v")
         && CHas(@"CSMainPageView", layoutSubviews, "v")
         && CHas(@"CSCoverSheetViewController", _updateProudLockView, "v")
@@ -272,6 +395,7 @@ void OKClassicLockInit(NSMutableDictionary *features) {
         && CHas(@"SBIdleTimerGlobalCoordinator", acquireIdleTimerDisableAssertionForReason:, "@@")
         && CHas(@"SBIdleTimerGlobalCoordinator", resetIdleTimerForReason:, "v@");
     cOn = OKBool(OKReadPrefs(), @"classicLock");
+    if (cOn) CLoadUnlockSoon();
     %init(ClassicLock);
     features[@"classicLock"] = @YES;
     int token;

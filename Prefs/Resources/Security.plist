@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Fixes for bugs Apple fixed only in iOS 27 and the newest iOS 18 and iPadOS 17 updates, so iOS 16 still has them. They apply to apps opened after you change a switch. Brotli is the compression Safari and apps use for web pages. The certificate check stops a network attacker from posing as a site. The backup fix stops backups opening iMessage attachments as databases. The font fix leaves out characters with impossible shapes, which a crafted PDF can use to run code. iOS keeps the text of your notifications for weeks after they are gone; that switch removes it and stops it being saved. XSLT is an old way to style web pages with several unfixed bugs; a few old sites and feeds need it.</string>
+			<key>label</key>
+			<string>Security Fixes</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>patchBrotli</string>
+			<key>label</key>
+			<string>Fix Brotli Decoding</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>patchCertChain</string>
+			<key>label</key>
+			<string>Fix TLS Certificate Check</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>patchBackup</string>
+			<key>label</key>
+			<string>Fix Backup Processing</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>patchGlyphs</string>
+			<key>label</key>
+			<string>Fix Font Drawing</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>patchNotifText</string>
+			<key>label</key>
+			<string>Don’t Keep Notification Text</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>patchXSLT</string>
+			<key>label</key>
+			<string>Turn Off XSLT in Web Pages</string>
+		</dict>
+	</array>
+	<key>title</key>
+	<string>Security</string>
+</dict>
+</plist>

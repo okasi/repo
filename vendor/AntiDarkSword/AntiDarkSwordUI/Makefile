@@ -11,6 +11,7 @@ endif
 ifeq ($(THEOS_PACKAGE_SCHEME),roothide)
 AntiDarkSwordUI_LIBRARIES += roothide
 endif
-AntiDarkSwordUI_FRAMEWORKS = Foundation UIKit WebKit JavaScriptCore
+# Not WebKit or JavaScriptCore: Tweak.x loads them only where a rule applies (adsHookIfActive).
+AntiDarkSwordUI_FRAMEWORKS = Foundation UIKit
 
 include $(THEOS_MAKE_PATH)/tweak.mk

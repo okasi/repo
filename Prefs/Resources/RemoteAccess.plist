@@ -42,6 +42,62 @@
 			<key>label</key>
 			<string>Share Hotspot Network</string>
 		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Battery history, hotspot devices, Private DNS, settings and logs of this iPhone in a web browser, protected by a password you choose. Open the address on any device in your tailnet.</string>
+			<key>label</key>
+			<string>Web Dashboard</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>dashEnabled</string>
+			<key>label</key>
+			<string>Web Dashboard</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Shows this iPhone's screen in the dashboard, live. It can only be watched, not controlled. A red dot at the top of the screen shows that someone is watching.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>dashScreen</string>
+			<key>label</key>
+			<string>Screen Viewing</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Off: the dashboard opens only through Tailscale. On: also from devices on the same Wi-Fi and on this iPhone's hotspot. That connection isn't encrypted, so others on the network could read along, the password included. Use it only on networks you trust.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>dashLAN</string>
+			<key>label</key>
+			<string>Also on Local Network</string>
+		</dict>
 	</array>
 </dict>
 </plist>

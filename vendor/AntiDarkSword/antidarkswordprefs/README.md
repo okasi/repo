@@ -77,17 +77,19 @@ The master `enabled` switch uses a custom red background (`UISwitch.backgroundCo
 
 ### User Agent section
 
-A `PSLinkListCell` (`selectedUAPreset`) presents eight preset UA strings plus a `"CUSTOM"` sentinel. Selecting `"CUSTOM"` causes a `PSEditTextCell` (`customUAString`) to appear in the next specifier reload; all other presets hide it. Both cells write through `ads_cfwrite()` and post `saved`.
+A `PSLinkListCell` (`selectedUAPreset`) presents nine preset UA strings plus a `"CUSTOM"` sentinel. Selecting `"CUSTOM"` causes a `PSEditTextCell` (`customUAString`) to appear in the next specifier reload; all other presets hide it. Both cells write through `ads_cfwrite()` and post `saved`.
 
 Preset UA values cover:
 
-- iPhone Safari at iOS 18.1 (default), 17.6.1, 16.7.8, 15.8.2
-- iPad Safari at iOS 18.1
-- Android Chrome (`SM-S918B`)
-- Windows Edge
-- macOS Safari 14.5
+- iPhone Safari at iOS 18.7.13 (default), 27.3.1 (latest), 16.7.16, 16.3.1
+- iPad Safari at iPadOS 18.7.13, 27.3.1 (latest)
+- Android Chrome 160
+- Windows Edge 159
+- macOS Safari 27.3
 
-If the custom text field is submitted empty, the controller silently resets `selectedUAPreset` to the iOS 18.1 default and triggers a specifier reload that hides the text field.
+The iPhone or iPad entry with the same major and minor version as the device gets "- Current" in the list (`ads_mark_current_ios`).
+
+If the custom text field is submitted empty, the controller silently resets `selectedUAPreset` to the iOS 18.7.13 default and triggers a specifier reload that hides the text field.
 
 ### Auto-protect level segment
 
@@ -202,13 +204,13 @@ If a global override is active for a feature, the toggle is shown locked in the 
 **Cross-mitigation dependencies:**
 
 - **JS → JIT (Dep A):** Enabling `disableJS` saves the current JIT flag value into an ephemeral `disableJIT_savedBeforeJS` / `disableJIT15_savedBeforeJS` key (iOS-version-branched) before forcing JIT ON. The save only writes if the key is absent, preventing double-save on repeated JS toggles. Disabling `disableJS` restores the prior JIT value from the saved key and removes it, then calls `reloadSpecifiers`. JIT is never blindly reset to OFF.
-- **Media locked when JIT is OFF (Dep B):** `disableMedia` is rendered non-interactive (`enabled = NO`) when the active JIT toggle is OFF (`activeJITOn = isIOS16 ? isJITOn : isJIT15On`). A JIT-disabled process cannot execute the JS runtime that triggers autoplay, making the toggle meaningless in that state.
+- **Media locked when JIT is OFF (Dep B):** removed in OkasiKit. The JIT is only blocked at the highest level now, so this would have locked the switch on every app at Level 1.
 
 ### Default feature values (`getFeatureValue:`)
 
 When `TargetRules_{bundleID}` has no entry for a key, the controller computes a context-sensitive default without persisting it:
 
-- JIT disable defaults ON for all targets in the protected set, version-branched by `ads_is_ios16()`.
+- JIT disable defaults ON for all targets in the protected set only at level ≥ 3 (OkasiKit; web pages run several times slower without the JIT), version-branched by `ads_is_ios16()`.
 - `spoofUA` defaults ON for Safari/SafariViewService always; ON for non-`com.apple.*` apps at level ≥ 2.
 - `disableMedia`, `disableRTC`, `disableFileAccess`, `disableIMessageDL`, `blockRemoteContent` default ON for messaging/mail apps.
 - `disableRTC` additionally defaults ON for browsers at level 3. `disableMedia` is not applied to browsers at any level — it gates JS-triggered autoplay, which has no memory-safety or RCE impact and is not a meaningful mitigation outside messaging/mail contexts.

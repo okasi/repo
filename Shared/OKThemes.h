@@ -4,6 +4,16 @@
 #import <CoreGraphics/CoreGraphics.h>
 
 #define OK_THEMES_DIR @"/var/jb/Library/Themes"
+#define OK_NOTIFY_THEMES "com.okasi.okasikit/themes-changed"   // a theme was installed, changed or removed
+
+// iOS 6's icons, which okctl makes a theme of when they're first chosen (Tools/ios6).
+#define OK_IOS6_THEME       @"OkasiKit iOS 6"
+#define OK_IOS6_VERSION     1               // raise it to have them made again
+#define OK_IOS6_VERSION_KEY @"OKVersion"
+#define OK_IOS6_PATH        @"/var/jb/var/mobile/Library/OkasiKit/ios6-icons.plist"   // "error" if that last failed
+// In a theme's Info.plist: its icons bring iOS 6's shape and shadow along, other apps'
+// icons get them (and the gloss), and Calendar and Clock look as they did in iOS 6.
+#define OK_CLASSIC_KEY      @"OKClassic"
 
 // Installed theme names (without ".theme"), sorted.
 static inline NSArray<NSString *> *OKInstalledThemes(void) {
@@ -57,6 +67,16 @@ static inline NSDictionary<NSString *, NSArray *> *OKThemeIndex(NSArray<NSString
 // A theme's Anemone "Info.plist" (calendar text colours and so on).
 static inline NSDictionary *OKThemeInfo(NSString *name) {
     return [NSDictionary dictionaryWithContentsOfFile:[OKThemePath(name) stringByAppendingPathComponent:@"Info.plist"]] ?: @{};
+}
+
+static inline BOOL OKThemeIsClassic(NSString *name) {
+    id v = OKThemeInfo(name)[OK_CLASSIC_KEY];
+    return [v respondsToSelector:@selector(boolValue)] && [v boolValue];
+}
+
+static inline BOOL OKIOS6Ready(void) {
+    id v = OKThemeInfo(OK_IOS6_THEME)[OK_IOS6_VERSION_KEY];
+    return [v respondsToSelector:@selector(intValue)] && [v intValue] == OK_IOS6_VERSION;
 }
 
 // Bundles/<bundle id>/<name>[@Nx][~iphone|~ipad].png in the first enabled theme

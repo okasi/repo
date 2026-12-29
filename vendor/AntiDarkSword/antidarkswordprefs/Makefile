@@ -9,8 +9,8 @@ include $(THEOS)/makefiles/common.mk
 
 BUNDLE_NAME = AntiDarkSwordPrefs
 AntiDarkSwordPrefs_RESOURCE_DIRS = $(ADS_ROOT)/.build/$(ADS_RELEASE_TARGET)/preferences-resources
-AntiDarkSwordPrefs_FILES = RootListController.m ADSUpdateChecker.m ADSDonationController.m ADSCreditsMenu.m ADSPyEater.m ADSJailTris.m
-AntiDarkSwordPrefs_FRAMEWORKS = Foundation CoreFoundation UIKit MobileCoreServices SpriteKit AVFoundation CoreImage
+AntiDarkSwordPrefs_FILES = RootListController.m
+AntiDarkSwordPrefs_FRAMEWORKS = Foundation CoreFoundation UIKit MobileCoreServices
 AntiDarkSwordPrefs_PRIVATE_FRAMEWORKS = Preferences
 AntiDarkSwordPrefs_EXTRA_FRAMEWORKS = AltList
 AntiDarkSwordPrefs_INSTALL_PATH = /Library/PreferenceBundles

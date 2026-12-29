@@ -17,7 +17,7 @@ extern const char okKeyEquivalent __asm("_$s7SwiftUI13KeyEquivalentVMn");
 const void *const ok_key_type __attribute__((used, visibility("default"))) = &okKeyEquivalent;
 
 #define TYPE(name, symbol) extern const char name##_type __asm(symbol); const void *const ok_##name##_type __attribute__((used, visibility("default"))) = &name##_type;
-TYPE(cgfloat, "_$s12CoreGraphics7CGFloatVMn") TYPE(uuid, "_$s10Foundation4UUIDVMn") TYPE(never, "_$ss5NeverOMn")
+TYPE(cgfloat, "_$s12CoreGraphics7CGFloatVMn") TYPE(uuid, "_$s10Foundation4UUIDVMn") TYPE(never, "_$ss5NeverOMn") TYPE(cgsize, "_$sSo6CGSizeVMn") TYPE(cgpoint, "_$sSo7CGPointVMn")
 
 #pragma mark - Protocol requirements iOS 16 lacks
 
@@ -280,33 +280,78 @@ extern __attribute__((swiftcall)) bool swift_task_isCurrentExecutor(uintptr_t ex
 __attribute__((swiftcall)) bool ok_is_current(uintptr_t executor, uintptr_t how) { return swift_task_isCurrentExecutor(executor, how); }
 
 #include <objc/runtime.h>
+#include <malloc/malloc.h>
+#include <time.h>
+#import <UIKit/UIKit.h>
 // A navigation stack tells its views when its state changed, also when all that happened is that they were drawn
 // and listed the pages they can lead to once more. iOS 17 leaves that out; on iOS 16 a page drawn from the stack's
-// state (Copilot's chats) then draws itself forever, and iOS ends the app. So after a few in a row the news stays
-// inside, and one last update goes out a little later in case something else changed meanwhile.
-@interface OKNavigationNews : NSObject { @public CFAbsoluteTime last; int row; BOOL waiting, final; } @end
+// state (Copilot's chats) then draws itself again and again, eight times for each letter typed, and iOS may even end the
+// app. So what the state holds is compared with the last time. When only that list was made anew, the news waits
+// until things are quiet; with a page opened, which may be drawn from the list, one goes out right away.
+@interface OKNavigationNews : NSObject { @public const char *host; CFAbsoluteTime last, since, due, sent; double worked; int row; BOOL waiting, final; uint64_t held, list; } @end
 @implementation OKNavigationNews @end
 typedef __attribute__((swiftcall)) void (*Send)(__attribute__((swift_context)) void *self);
 typedef __attribute__((swiftcall)) void *(*Publisher)(const void *type, const void *table, __attribute__((swift_context)) void *self);
 static Send sendNews; static Publisher publisherOf; static const char newsKey;
+static BOOL stateKnown;   // where the state keeps things, as on iOS 16
+
+static void mix(uint64_t *h, uint64_t v) { *h = (*h ^ v) * 0x100000001b3ull; *h ^= *h >> 29; }
+// What an object holds. Its class and count of owners don't matter. Addresses are left out when asked: a new closure for the same thing has another one.
+static void mixObject(uint64_t *h, uint64_t object, BOOL addresses) {
+    const uint64_t *w = (const uint64_t *)(object & 0x7ffffffffffff8ull); size_t n = object >> 32 ? malloc_size(w) / 8 : 0;
+    for (size_t i = 2; i < n && i < 512; i++) if (addresses || w[i] < 1ull << 32) mix(h, w[i]);
+}
+static BOOL onlyListed(OKNavigationNews *n) {
+    const uint64_t *w = (const uint64_t *)n->host; uint64_t held = 1, list = 1;
+    for (int i = 2; i < 10; i++) if (i != 4 && i != 5) { mix(&held, w[i]); if (w[i] >> 32) mixObject(&held, w[i], YES); }   // 4: counts the changes, 5: the list
+    mixObject(&list, w[5], NO);
+    BOOL same = held == n->held && list == n->list; n->held = held; n->list = list; return same;
+}
+static BOOL opened(UIViewController *c) {   // is there a page on top of another?
+    if ([c isKindOfClass:UINavigationController.class] && ((UINavigationController *)c).viewControllers.count > 1) return YES;
+    for (UIViewController *k in c.childViewControllers) if (opened(k)) return YES;
+    return c.presentedViewController && c.presentedViewController.presentingViewController == c && opened(c.presentedViewController);
+}
+static BOOL anyOpened(void) {
+    for (UIScene *s in UIApplication.sharedApplication.connectedScenes) if ([s isKindOfClass:UIWindowScene.class])
+        for (UIWindow *w in ((UIWindowScene *)s).windows) if (opened(w.rootViewController)) return YES;
+    return NO;
+}
+static void sendLater(OKNavigationNews *n, id publisher) {
+    CFAbsoluteTime wait = n->due - CFAbsoluteTimeGetCurrent();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, MAX(wait, 0.01) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (n->due - CFAbsoluteTimeGetCurrent() > 0.02) { sendLater(n, publisher); return; }
+        n->waiting = NO; n->final = YES; n->row = 6; n->last = n->sent = CFAbsoluteTimeGetCurrent(); n->worked = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) / 1e9;   // what this one sets off isn't news either
+        sendNews((__bridge void *)publisher);
+    });
+}
 static __attribute__((swiftcall)) void sendNewsOnce(__attribute__((swift_context)) void *self) {
     OKNavigationNews *n = pthread_main_np() ? objc_getAssociatedObject((__bridge id)self, &newsKey) : nil;
     if (!n) { sendNews(self); return; }
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-    n->row = now - n->last < 0.1 ? n->row + 1 : 0; n->last = now;
-    if (n->row == 0) n->final = NO;
-    if (n->row < 6) { sendNews(self); return; }
-    if (n->waiting || n->final) return;
-    n->waiting = YES; id publisher = (__bridge id)self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{
-        n->waiting = NO; n->final = YES; n->row = 6; n->last = CFAbsoluteTimeGetCurrent();   // what this one sets off isn't news either
-        sendNews((__bridge void *)publisher);
-    });
+    // Quiet is time the app had nothing to do. One drawing of a long chat takes 0.3 s: by the clock alone each one would look
+    // like the first in a while, set off the next, and the app would never answer again.
+    double worked = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) / 1e9;
+    BOOL same = stateKnown && onlyListed(n), first = (now - n->last) - (worked - n->worked) > 0.1; n->last = now; n->worked = worked;
+    if (first) n->row = 0;
+    if (first && (!same || now - n->sent > 1)) n->final = NO;   // drawing after the last one may take a while
+    if (same ? first && anyOpened() : n->row++ < 6) { sendNews(self); return; }
+    if (n->final && same) return;   // a real change goes out later, however soon after the last one it came
+    if (!n->waiting) n->since = now;
+    n->due = MIN(now + (same ? 0.5 : 0.25), n->since + 1);
+    if (!n->waiting) { n->waiting = YES; sendLater(n, (__bridge id)self); }
 }
 static __attribute__((swiftcall)) void *publisherNoted(const void *type, const void *table, __attribute__((swift_context)) void *self) {
     void *p = publisherOf(type, table, self);
-    static Class host; static dispatch_once_t once; dispatch_once(&once, ^{ host = objc_lookUpClass("SwiftUI.NavigationStateHost"); });
-    if (p && host && type == (__bridge const void *)host && !objc_getAssociatedObject((__bridge id)p, &newsKey)) objc_setAssociatedObject((__bridge id)p, &newsKey, [OKNavigationNews new], OBJC_ASSOCIATION_RETAIN);
+    static Class host; static dispatch_once_t once; dispatch_once(&once, ^{
+        host = objc_lookUpClass("SwiftUI.NavigationStateHost");
+        Ivar state = host ? class_getInstanceVariable(host, "navigationState") : NULL, waiting = host ? class_getInstanceVariable(host, "pendingRequests") : NULL;
+        stateKnown = state && waiting && ivar_getOffset(state) == 0x10 && ivar_getOffset(waiting) == 0x50;
+    });
+    if (p && host && type == (__bridge const void *)host && !objc_getAssociatedObject((__bridge id)p, &newsKey)) {
+        OKNavigationNews *n = [OKNavigationNews new]; n->host = self;
+        objc_setAssociatedObject((__bridge id)p, &newsKey, n, OBJC_ASSOCIATION_RETAIN);
+    }
     return p;
 }
 __attribute__((constructor)) static void calmNavigation(void) {
@@ -315,3 +360,27 @@ __attribute__((constructor)) static void calmNavigation(void) {
     if (!send || !get) return;
     ok_hook(get, publisherNoted, (void **)&publisherOf); ok_hook(send, sendNewsOnce, (void **)&sendNews);
 }
+
+#pragma mark - Executors
+
+// An app's executor made for newer iOS takes work as ExecutorJob, and its enqueue(UnownedJob) is the protocol's default,
+// which passes the work on to that one. iOS 16's protocol doesn't have it, so look in the app's conformance: its list has
+// enqueue(UnownedJob), enqueue(Job) and enqueue(ExecutorJob) in that order, and only the first is a requirement here.
+__attribute__((used)) static const void *executorJob(const void *const *witnesses) {
+    const uint32_t *d = witnesses[0]; uint32_t flags = d[3]; const int32_t *p = (void *)(d + 4);
+    if (!(flags & 1 << 16)) return dlsym(RTLD_DEFAULT, "abort");
+    if (flags & 1 << 6) p++;                  // retroactive: the module
+    p += (flags >> 8 & 0xff) * 3;             // conditions
+    int n = *p++, seen = 0;
+    for (int i = 0; i < n; i++, p += 2) {
+        const char *at = (const char *)p + (p[0] & ~1);
+        if (p[0] & 1 ? *(void *const *)at != NULL : p[0] != 0) seen = 1;
+        else if (seen && ++seen == 3) return (const char *)(p + 1) + p[1];
+    }
+    return dlsym(RTLD_DEFAULT, "abort");
+}
+__asm(".globl _$sScFsE7enqueueyyScJF\n.p2align 2\n_$sScFsE7enqueueyyScJF:\n stp x29,x30,[sp,#-48]!\n mov x29,sp\n stp x0,x1,[sp,#16]\n str x2,[sp,#32]\n mov x0,x2\n bl _executorJob\n mov x16,x0\n"
+      " ldp x0,x1,[sp,#16]\n ldr x2,[sp,#32]\n ldp x29,x30,[sp],#48\n br x16\n");
+
+// Swift functions that call C++ ones name this for exceptions passing through. They have nothing to clean up.
+__attribute__((visibility("default"))) int _swift_exceptionPersonality(int version, int actions, uint64_t kind, void *exception, void *context) { return 8; }   // go on unwinding

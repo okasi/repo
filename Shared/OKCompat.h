@@ -11,8 +11,11 @@
 // start and waits for okctl to be watching.
 #pragma once
 #import <Foundation/Foundation.h>
+#include <fcntl.h>
+#include <mach-o/loader.h>
 #include <sys/sysctl.h>
 #include <time.h>
+#include <unistd.h>
 
 #define OK_COMPAT_LIB      @"/var/jb/usr/lib/okasikit/OKCompat16.dylib"
 #define OK_COMPAT_SYMS     @"/var/jb/usr/lib/okasikit/OKCompat16.syms"   // one exported symbol per line
@@ -66,9 +69,14 @@ static inline NSString *OKCompatLibraries(NSString *app) {
     NSMutableSet *left = [NSMutableSet setWithArray:OK_MOVED_LIBS];
     NSData *main = nil;
     for (NSString *path in files) @autoreleasepool {
-        NSFileHandle *f = [NSFileHandle fileHandleForReadingAtPath:path];
-        NSData *head = [f readDataUpToLength:65536 error:nil];   // the list of libraries is at the start
-        [f closeAndReturnError:nil];
+        // The list of libraries is at the start: a header that says how long it is, then the list. Some apps have over a hundred files.
+        struct mach_header_64 h = {0}; int fd = open(path.fileSystemRepresentation, O_RDONLY | O_CLOEXEC);
+        NSMutableData *head = nil;
+        if (fd >= 0 && pread(fd, &h, sizeof h, 0) == sizeof h) {
+            head = [NSMutableData dataWithLength:h.magic == MH_MAGIC_64 ? MIN(h.sizeofcmds, 1u << 20) : 65536];
+            ssize_t got = pread(fd, head.mutableBytes, head.length, sizeof h); head.length = MAX(got, 0);
+        }
+        if (fd >= 0) close(fd);
         if (path != files.firstObject && [app hasSuffix:@".appex"]) {   // only the ones it links: widgets get little memory
             NSData *link = [[@"/" stringByAppendingString:path.lastPathComponent] dataUsingEncoding:NSUTF8StringEncoding];
             if (!main || ![main rangeOfData:link options:0 range:NSMakeRange(0, main.length)].length) continue;

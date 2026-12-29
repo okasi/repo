@@ -11,6 +11,11 @@ override TARGET := iphone:clang:$(word 1,$(ADS_TARGET_FIELDS)):$(word 2,$(ADS_TA
 override ARCHS := $(subst $(ADS_COMMA), ,$(word 3,$(ADS_TARGET_FIELDS)))
 override THEOS_PACKAGE_SCHEME := $(filter-out -,$(word 4,$(ADS_TARGET_FIELDS)))
 export TARGET ARCHS THEOS_PACKAGE_SCHEME
+# Theos doesn't define this one itself. Without it the code looks for its settings,
+# launchctl and killall outside /var/jb, so apps found no settings and stayed unprotected.
+ifeq ($(THEOS_PACKAGE_SCHEME),rootless)
+ADDITIONAL_CFLAGS += -DTHEOS_PACKAGE_SCHEME_ROOTLESS=1
+endif
 ADS_VERSION := $(shell python3 "$(ADS_ROOT)/scripts/version.py" print)
 ifeq ($(ADS_VERSION),)
 $(error Invalid control release version)

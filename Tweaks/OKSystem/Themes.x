@@ -9,9 +9,13 @@
 //    CalendarIconDaySettings / CalendarIconDateSettings colours;
 //  - the Clock icon gets the theme's ClockIconBackgroundSquare face and hands
 //    coloured like the theme's ClockIcon*Hand images.
+//  - a theme with OKClassic in its Info.plist (the iOS 6 one, see
+//    Tools/ios6) gives other apps' icons iOS 6's shape, gloss and
+//    shadow, and Calendar and Clock look as they did there (Clock's hands move).
 // One theme is on at a time (the first listed, for older settings). Changes apply
 // live: SpringBoard's icon caches are purged and every icon reloads.
 #import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <os/log.h>
 #include <notify.h>
 #include <sys/sysctl.h>
@@ -20,6 +24,7 @@
 #import "../../Shared/OKThemes.h"
 #import "../../Shared/OKDarkIcon.h"
 #import "../../Shared/OKClockFace.h"
+#import "../../Shared/OKClassicClock.h"
 #import "../../Shared/OKHook.h"
 
 typedef struct { CGSize size; CGFloat scale; CGFloat continuousCornerRadius; } OKIconImageInfo;
@@ -51,6 +56,10 @@ static UIImage *tClockFace;                           // ClockIconBackgroundSqua
 static UIColor *tHandColor, *tSecondsColor;           // from the theme's clock hand images
 static NSDictionary *tCalDay, *tCalDate;              // Calendar text settings
 static BOOL tDark;                                    // a dark theme: darken the icons it lacks
+static BOOL tClassic;                                 // OKClassic
+static UIImage *tClassicFace;                         // iOS 6's Clock without its hands, when ours can move
+static BOOL tClockTimer;                              // iOS's Clock icon timer can be followed
+static UIImage *tGloss, *tShadow;                     // what it lays over and under an icon
 static BOOL tExtrasPending;                           // load them on first use (UIImage needs UIScreen)
 
 #pragma mark - Theme files
@@ -146,6 +155,13 @@ static void TLoadExtras(NSArray *enabled) {
     BOOL pad = strncmp(model, "iPad", 4) == 0;
     CGFloat scale = 3;   // masks are drawn scaled, so the sharpest one is fine
     tMask = TLoad(OKThemeBundleFile(enabled, @"com.apple.mobileicons.framework", @"AppIconMask", scale, pad));
+    tClassic = tMask && enabled.count && OKThemeIsClassic(enabled[0]);
+    tGloss = tClassic ? TLoad(OKThemeBundleFile(enabled, @"com.apple.mobileicons.framework", @"AppIconOverlay", scale, pad)) : nil;
+    tShadow = tClassic ? TLoad(OKThemeBundleFile(enabled, @"com.apple.mobileicons.framework", @"AppIconShadow", scale, pad)) : nil;
+    NSArray *clock = tClassic && tClockTimer ? tIndex[@"com.apple.mobiletimer"] : nil;
+    CGImageRef bare = clock ? OKClassicClockFace(TLoad(clock[0]).CGImage) : NULL;
+    tClassicFace = bare ? [UIImage imageWithCGImage:bare scale:2 orientation:UIImageOrientationUp] : nil;
+    CGImageRelease(bare);
     NSString *face = nil;
     for (NSString *t in enabled) {
         NSString *p = [OKThemePath(t) stringByAppendingPathComponent:@"IconBundles/ClockIconBackgroundSquare-large.png"];
@@ -212,8 +228,167 @@ static UIImage *TShape(Class iconClass, UIImage *unmasked, OKIconImageInfo info)
     return unmasked;
 }
 
+#pragma mark iOS 6
+
+// iOS 6's icons: 57 points of a 60 point square, above their shadow.
+static CGRect TClassicBody(CGSize size) { CGFloat k = size.width / 60; return CGRectMake(1.5 * k, 0.5 * k, 57 * k, 57 * k); }
+
+// iOS 6 put its gloss on every icon whose app didn't say it had its own.
+static BOOL TWantsGloss(SBIcon *icon) {
+    NSString *bid = [icon respondsToSelector:@selector(applicationBundleID)] ? [icon applicationBundleID] : nil;
+    if (!bid.length) return YES;
+    NSString *key = [@"gloss/" stringByAppendingString:bid];
+    NSNumber *hit = [tImages objectForKey:key];
+    if (hit) return hit.boolValue;
+    Class proxy = NSClassFromString(@"LSApplicationProxy");
+    id app = [proxy respondsToSelector:@selector(applicationProxyForIdentifier:)] ? [proxy performSelector:@selector(applicationProxyForIdentifier:) withObject:bid] : nil;
+    NSURL *url = [app respondsToSelector:@selector(bundleURL)] ? [app performSelector:@selector(bundleURL)] : nil;
+    NSDictionary *info = [url isKindOfClass:NSURL.class] ? [NSDictionary dictionaryWithContentsOfURL:[url URLByAppendingPathComponent:@"Info.plist"] error:nil] : nil;
+    NSDictionary *icons = info[@"CFBundleIcons"];
+    NSDictionary *main = [icons isKindOfClass:NSDictionary.class] ? icons[@"CFBundlePrimaryIcon"] : nil;
+    id own = info[@"UIPrerenderedIcon"] ?: [main isKindOfClass:NSDictionary.class] ? main[@"UIPrerenderedIcon"] : nil;
+    BOOL gloss = !([own respondsToSelector:@selector(boolValue)] && [own boolValue]);
+    [tImages setObject:@(gloss) forKey:key];
+    return gloss;
+}
+
+// Another app's icon the way iOS 6 showed it.
+static UIImage *TClassicIcon(UIImage *square, BOOL gloss, OKIconImageInfo info) {
+    CGSize size;
+    UIGraphicsImageRenderer *r = TRenderer(info, &size);
+    UIImage *mask = tMask, *over = gloss ? tGloss : nil, *shadow = tShadow;
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *c) {
+        CGRect all = { CGPointZero, size };
+        [square drawInRect:TClassicBody(size)];
+        [over drawInRect:all];
+        [mask drawInRect:all blendMode:kCGBlendModeDestinationIn alpha:1];
+        [shadow drawInRect:all blendMode:kCGBlendModeDestinationOver alpha:1];
+    }];
+}
+
+// The same without shape and shadow, for where iOS cuts the icon itself (an app opening).
+static UIImage *TClassicSquare(UIImage *square, OKIconImageInfo info) {
+    CGSize size;
+    UIGraphicsImageRenderer *r = TRenderer(info, &size);
+    UIImage *over = tGloss;
+    CGRect b = TClassicBody(size);
+    CGFloat k = size.width / b.size.width;
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *c) {
+        [square drawInRect:(CGRect){ CGPointZero, size }];
+        [over drawInRect:CGRectMake(-b.origin.x * k, -b.origin.y * k, size.width * k, size.height * k)];
+    }];
+}
+
+// Calendar, with the sizes and places from iOS 6.1.3's SpringBoard. It drew on 59 points,
+// which lie in the middle of our 60, and rounded widths up.
+static UIImage *TClassicCalendar(UIImage *bg, OKIconImageInfo info) {
+    CGSize size;
+    UIGraphicsImageRenderer *r = TRenderer(info, &size);
+    CGFloat k = size.width / 60;
+    UIFont *(^bold)(CGFloat) = ^(CGFloat pt) { return [UIFont fontWithName:@"HelveticaNeue-Bold" size:pt] ?: [UIFont boldSystemFontOfSize:pt]; };
+    CGFloat (^width)(NSString *, CGFloat) = ^(NSString *s, CGFloat pt) { return (CGFloat)ceil([s sizeWithAttributes:@{ NSFontAttributeName: bold(pt) }].width); };
+    NSDate *now = [NSDate date];
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.dateFormat = @"d";
+    NSString *date = [f stringFromDate:now];
+    CGFloat dw = width(date, 39);
+    if ([date hasPrefix:@"1"]) dw += 2;
+    if ([date hasSuffix:@"1"]) dw -= 5;
+    CGFloat widest = 0;
+    for (NSString *d in f.standaloneWeekdaySymbols) widest = MAX(widest, width(d, 9));
+    f.dateFormat = widest + 4 > 59 ? @"ccc" : @"cccc";
+    NSString *day = [f stringFromDate:now];
+    CGFloat dayX = ceil((59 - width(day, 9)) / 2) + 0.5, dateX = ceil((59 - dw) / 2) + 0.5;
+    NSShadow *shadow = [NSShadow new];
+    shadow.shadowOffset = CGSizeMake(0, k);
+    shadow.shadowColor = [UIColor colorWithWhite:0 alpha:0.2];
+    UIFont *dayFont = bold(9 * k), *dateFont = bold(39 * k);
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *c) {
+        [bg drawInRect:(CGRect){ CGPointZero, size }];
+        [date drawAtPoint:CGPointMake(dateX * k, 50 * k - dateFont.ascender) withAttributes:@{ NSFontAttributeName: dateFont, NSForegroundColorAttributeName: [UIColor colorWithWhite:0.2 alpha:1] }];
+        [day drawAtPoint:CGPointMake(dayX * k, 12 * k - dayFont.ascender) withAttributes:@{ NSFontAttributeName: dayFont, NSForegroundColorAttributeName: UIColor.whiteColor, NSShadowAttributeName: shadow }];
+    }];
+}
+
+// iOS 6's Clock icon was a picture. Here its hands move, once a second: iOS's own are
+// hidden, and ours are turned by the same timer (which only runs while the icon shows).
+static const void *const kClassicHands = &kClassicHands;
+
+static void TTurnHands(UIView *view) {
+    NSArray<CALayer *> *hands = objc_getAssociatedObject(view, kClassicHands);
+    if (!hands) return;
+    time_t now = time(NULL);
+    struct tm t;
+    localtime_r(&now, &t);
+    NSNumber *shown = @(now);
+    if ([[hands[0] valueForKey:@"okShown"] isEqual:shown]) return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [hands[0] setValue:shown forKey:@"okShown"];
+    for (OKClassicClockPart p = OKClassicHour; p <= OKClassicSecond; p++)
+        if (p != OKClassicHub) hands[p].affineTransform = CGAffineTransformMakeRotation(OKClassicClockAngle(p, t.tm_hour, t.tm_min, t.tm_sec));
+    [CATransaction commit];
+}
+
+static NSArray<CALayer *> *TMakeHands(void) {
+    NSMutableArray *hands = [NSMutableArray array];
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
+    fmt.scale = UIScreen.mainScreen.scale;
+    fmt.opaque = NO;
+    for (OKClassicClockPart p = OKClassicHour; p <= OKClassicSecond; p++) {
+        CGRect r = CGRectApplyAffineTransform(OKClassicClockBounds(p), CGAffineTransformMakeScale(.5, .5));   // 120 pixels are 60 points
+        UIImage *i = [[[UIGraphicsImageRenderer alloc] initWithSize:r.size format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *c) {
+            CGContextTranslateCTM(c.CGContext, -r.origin.x, -r.origin.y);
+            CGContextScaleCTM(c.CGContext, .5, .5);
+            OKClassicClockDraw(c.CGContext, p);
+        }];
+        CALayer *l = [CALayer layer];
+        l.contents = (__bridge id)i.CGImage;
+        l.contentsScale = i.scale;
+        l.bounds = (CGRect){ CGPointZero, r.size };
+        l.anchorPoint = CGPointMake(-r.origin.x / r.size.width, -r.origin.y / r.size.height);
+        [hands addObject:l];
+    }
+    return hands;
+}
+
+static void TClockHands(UIView *view) {
+    static const char *const names[] = { "_seconds", "_minutes", "_hours", "_hourMinuteDot", "_secondDot" };
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    CALayer *under = nil;
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        Ivar v = class_getInstanceVariable(object_getClass(view), names[i]);
+        if (!v || ivar_getTypeEncoding(v)[0] != '@') continue;
+        CALayer *l = object_getIvar(view, v);
+        if (![l isKindOfClass:CALayer.class]) continue;
+        if (l.hidden != tClassic) l.hidden = tClassic;
+        under = l.superlayer ?: under;
+    }
+    NSArray<CALayer *> *hands = objc_getAssociatedObject(view, kClassicHands);
+    CGFloat k = view.bounds.size.width / 60;
+    if (tClassicFace && under && k > 0) {
+        if (!hands) {
+            hands = TMakeHands();
+            objc_setAssociatedObject(view, kClassicHands, hands, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        for (CALayer *l in hands) {
+            if (l.superlayer != under) [under addSublayer:l];
+            l.position = [under convertPoint:CGPointMake(OK_CC_X / 2 * k, OK_CC_Y / 2 * k) fromLayer:view.layer];
+        }
+        TTurnHands(view);
+    } else if (hands) {
+        for (CALayer *l in hands) [l removeFromSuperlayer];
+        objc_setAssociatedObject(view, kClassicHands, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [CATransaction commit];
+}
+
+#pragma mark Calendar and Clock
+
 // The Calendar icon: the theme's background with today's weekday and date.
 static UIImage *TCalendar(UIImage *bg, OKIconImageInfo info) {
+    if (tClassic) return TClassicCalendar(bg, info);
     CGSize size;
     UIGraphicsImageRenderer *r = TRenderer(info, &size);
     CGFloat k = size.height / 60.0;
@@ -315,6 +490,18 @@ static UIImage *TCalendarBackground(void) {
     return e ? TLoad(e[0]) : nil;
 }
 
+static __thread BOOL tPlain;   // our own call for an app's icon: without the gloss
+
+// An app the theme has no icon for, in the theme's shape.
+static UIImage *TOther(SBIcon *icon, OKIconImageInfo info) {
+    BOOL was = tPlain;
+    tPlain = YES;
+    UIImage *u = [icon unmaskedIconImageWithInfo:info];
+    tPlain = was;
+    if (!u) return nil;
+    return tClassic ? TClassicIcon(u, TWantsGloss(icon), info) : TShape(object_getClass(icon), u, info);
+}
+
 #pragma mark - Hooks
 
 %group Themes
@@ -326,17 +513,15 @@ static UIImage *TCalendarBackground(void) {
     UIImage *t = TThemed((SBIcon *)self, &mask);
     if (t) t = TDarkened((SBIcon *)self, t) ?: t;
     if (t) return mask ? TShape(object_getClass(self), TRender(t, info), info) : TRender(t, info);
-    if (tMask) {
-        UIImage *u = [(SBIcon *)self unmaskedIconImageWithInfo:info];
-        if (u) return TShape(object_getClass(self), u, info);
-    }
-    return %orig;
+    return (tMask ? TOther((SBIcon *)self, info) : nil) ?: %orig;
 }
 - (UIImage *)unmaskedIconImageWithInfo:(OKIconImageInfo)info {
     TEnsureExtras();
     if (TIsClock((SBIcon *)self)) return TClockStill(info);
     UIImage *t = TThemed((SBIcon *)self, NULL);
-    return t ? TRender(TDarkened((SBIcon *)self, t) ?: t, info) : %orig;
+    if (t) return TRender(TDarkened((SBIcon *)self, t) ?: t, info);
+    UIImage *o = %orig;
+    return o && tClassic && !tPlain && TWantsGloss((SBIcon *)self) ? TClassicSquare(o, info) : o;
 }
 %end
 
@@ -369,16 +554,39 @@ static UIImage *TCalendarBackground(void) {
 - (UIImage *)generateIconImageWithInfo:(OKIconImageInfo)info {
     TEnsureExtras();
     UIImage *bg = TCalendarBackground();
-    if (bg) return TShape(object_getClass(self), TCalendar(bg, info), info);
-    if (tMask) {
-        UIImage *u = [(SBIcon *)self unmaskedIconImageWithInfo:info];
-        if (u) return TShape(object_getClass(self), u, info);
-    }
-    return %orig;
+    if (bg) return tClassic ? TCalendar(bg, info) : TShape(object_getClass(self), TCalendar(bg, info), info);
+    return (tMask ? TOther((SBIcon *)self, info) : nil) ?: %orig;
 }
 - (UIImage *)unmaskedIconImageWithInfo:(OKIconImageInfo)info {
+    TEnsureExtras();
     UIImage *bg = TCalendarBackground();
     return bg ? TCalendar(bg, info) : %orig;
+}
+%end
+%end
+
+// The picture a classic theme has for Clock, without its hands when ours are there.
+static UIImage *TClassicClock(UIImage *o) {
+    NSArray *e = tClassic && o ? tIndex[@"com.apple.mobiletimer"] : nil;
+    UIImage *t = e ? tClassicFace ?: TLoad(e[0]) : nil;
+    return t ? TRender(t, (OKIconImageInfo){ o.size, o.scale, 0 }) : nil;
+}
+
+%group ThemeClockHands
+%hook SBHClockApplicationIconImageView
+- (void)layoutSubviews {
+    %orig;
+    TEnsureExtras();
+    TClockHands((UIView *)self);
+}
+%end
+%end
+
+%group ThemeClockTimer
+%hook SBHClockApplicationIconImageView
+- (void)_timerFiredWithComponents:(NSDateComponents *)c flags:(NSUInteger)flags {
+    %orig;
+    if (tClassicFace) TTurnHands((UIView *)self);
 }
 %end
 %end
@@ -387,14 +595,16 @@ static UIImage *TCalendarBackground(void) {
 %hook SBHClockApplicationIconImageView
 - (UIImage *)contentsImage {
     TEnsureExtras();
-    UIImage *o = %orig;
+    UIImage *o = %orig, *c = TClassicClock(o);
+    if (c) return c;
     if (!tClockFace || !o) return o;
     OKIconImageInfo info = { o.size, o.scale, o.size.width * 0.225 };
     return TShape(NSClassFromString(@"SBHClockApplicationIcon"), TRender(tClockFace, info), info);
 }
 - (UIImage *)squareContentsImage {
     TEnsureExtras();
-    UIImage *o = %orig;
+    UIImage *o = %orig, *c = TClassicClock(o);
+    if (c) return c;
     if (!tClockFace || !o) return o;
     return TRender(tClockFace, (OKIconImageInfo){ o.size, o.scale, 0 });
 }
@@ -462,7 +672,9 @@ static void TApply(BOOL force) {
         for (id icon in leaves) ((void (*)(id, SEL, id, id))objc_msgSend)(fc, didUpdate, nil, icon);
     }
     // Icon views keep the image they were given; have each fetch the new one.
+    Class clock = NSClassFromString(@"SBHClockApplicationIconImageView");
     for (SBIconImageView *v in tImageViews.allObjects) {
+        if (clock && [v isKindOfClass:clock]) TClockHands(v);
         if ([v respondsToSelector:@selector(clearCachedImages)]) [v clearCachedImages];
         if ([v respondsToSelector:@selector(iconViewFolderIconImageCacheDidChange)]) [v performSelector:@selector(iconViewFolderIconImageCacheDidChange)];
         if ([v respondsToSelector:@selector(updateImageAnimated:)]) [v updateImageAnimated:NO];
@@ -495,9 +707,16 @@ void OKThemesInit(NSMutableDictionary *features) {
         && OKHasMethod(tLog, @"SBHClockApplicationIconImageView", @selector(makeSecondsHandImageWithMetrics:), YES, NULL)
         && OKHasMethod(tLog, @"SBHClockApplicationIconImageView", @selector(makeDotImageWithOuterDiameter:innerDiameter:color:isSeconds:metrics:), YES, NULL))
         %init(ThemeClock);
+    if (OKHasMethod(tLog, @"SBHClockApplicationIconImageView", @selector(layoutSubviews), NO, "v")) {
+        %init(ThemeClockHands);
+        if (OKHasMethod(tLog, @"SBHClockApplicationIconImageView", @selector(_timerFiredWithComponents:flags:), NO, "v@Q")) {
+            %init(ThemeClockTimer);
+            tClockTimer = YES;
+        }
+    }
     features[@"themes"] = @YES;
     int token;
     notify_register_dispatch(OK_NOTIFY_APPLY, &token, dispatch_get_main_queue(), ^(int t) { TApply(NO); });
     // A theme package was installed or removed: re-read the files.
-    notify_register_dispatch("com.okasi.okasikit/themes-changed", &token, dispatch_get_main_queue(), ^(int t) { TApply(YES); });
+    notify_register_dispatch(OK_NOTIFY_THEMES, &token, dispatch_get_main_queue(), ^(int t) { TApply(YES); });
 }

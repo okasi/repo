@@ -94,18 +94,19 @@ static int add(int act, struct pf_rule *tmpl, const char *poolif, int haspool, c
 	return 0;
 }
 
-static int del_l(int act, const char *label) {
+/* removes the rules with this label but the first <keep>; new ones are added at the head */
+static int del_l(int act, const char *label, int keep) {
 	int removed = 0;
 	for (;;) {
 		struct pfioc_rule pr; memset(&pr, 0, sizeof pr);
 		strlcpy(pr.anchor, ANCHOR, sizeof pr.anchor); pr.rule.action = act;
 		if (ioctl(fd, DIOCGETRULES, &pr) < 0) return removed;
-		unsigned n = pr.nr, t = pr.ticket; int found = -1;
+		unsigned n = pr.nr, t = pr.ticket; int found = -1, seen = 0;
 		for (unsigned i = 0; i < n; i++) {
 			struct pfioc_rule r; memset(&r, 0, sizeof r);
 			strlcpy(r.anchor, ANCHOR, sizeof r.anchor); r.ticket = t; r.nr = i; r.rule.action = act;
 			if (ioctl(fd, DIOCGETRULE, &r) < 0) continue;
-			if (!strcmp(r.rule.label, label)) { found = i; break; }
+			if (!strcmp(r.rule.label, label) && seen++ == keep) { found = i; break; }
 		}
 		if (found < 0) return removed;
 		struct pfioc_rule d; memset(&d, 0, sizeof d);
@@ -115,7 +116,7 @@ static int del_l(int act, const char *label) {
 		removed++;
 	}
 }
-static int del(int act) { return del_l(act, LABEL); }
+static int del(int act) { return del_l(act, LABEL, 0); }
 
 
 /* Replies from the VPN utun are forwarded to bridge100. iOS turns this on with the hotspot;
@@ -141,10 +142,54 @@ static int count(int act) {
 	return c;
 }
 
+/* OkasiKit: which devices use the VPN. The file holds "except" or "only", then an address per line; without
+ * it every device does. The rule list becomes the networks that cover exactly those: pf rules take one each. */
+#define WHO_FILE "/var/jb/var/lib/okasikit/hotspot-vpn"
+#define WHO_MAX 128
+static struct { char net[32]; int bits; } who[WHO_MAX];
+static int who_n, who_only;
+static uint32_t who_ip[64], who_moved[128];   /* the file's addresses; those added or removed at the last change */
+static int who_ips, who_moves;                /* who_moves -1: everyone */
+static char who_txt[2048];
+
+static void who_cover(uint32_t base, int bits, const uint32_t *skip, int n) {
+	uint32_t mask = bits ? 0xffffffffu << (32 - bits) : 0;
+	int in = 0;
+	for (int i = 0; i < n; i++) in += (skip[i] & mask) == base;
+	if (!in) {
+		struct in_addr a = { htonl(base) };
+		if (who_n == WHO_MAX) return;
+		inet_ntop(AF_INET, &a, who[who_n].net, sizeof who[0].net); who[who_n++].bits = bits;
+	} else if (bits < 32) {
+		who_cover(base, bits + 1, skip, n);
+		who_cover(base | 1u << (31 - bits), bits + 1, skip, n);
+	}
+}
+
+/* Reads the file into who[]. Returns 1 if it says something else than last time. */
+static int who_read(void) {
+	char txt[sizeof who_txt] = "", *save = NULL;
+	FILE *f = fopen(WHO_FILE, "r");
+	if (f) { size_t n = fread(txt, 1, sizeof txt - 1, f); txt[n] = 0; fclose(f); }
+	int changed = strcmp(txt, who_txt) != 0;
+	strlcpy(who_txt, txt, sizeof who_txt);
+	uint32_t ip[64]; int n = 0, only = !strncmp(txt, "only", 4), same = only == who_only;
+	strtok_r(txt, "\n", &save);
+	for (char *l; n < 64 && (l = strtok_r(NULL, "\n", &save)); ) { struct in_addr a; if (inet_pton(AF_INET, l, &a) == 1) ip[n++] = ntohl(a.s_addr); }
+	who_moves = same ? 0 : -1;
+	for (int i = 0; same && i < n; i++) { int j = 0; while (j < who_ips && who_ip[j] != ip[i]) j++; if (j == who_ips) who_moved[who_moves++] = ip[i]; }
+	for (int i = 0; same && i < who_ips; i++) { int j = 0; while (j < n && ip[j] != who_ip[i]) j++; if (j == n) who_moved[who_moves++] = who_ip[i]; }
+	memcpy(who_ip, ip, sizeof ip); who_ips = n; who_only = only;
+	struct in_addr net;
+	who_n = 0;
+	if (only) for (int i = 0; i < n; i++) who_cover(ip[i], 32, NULL, 0);
+	else if (inet_pton(AF_INET, hs_net, &net) == 1) who_cover(ntohl(net.s_addr), hs_bits, ip, n);
+	return changed;
+}
+
 /* nat on the VPN utun <tif> to <taddr>; pass in on bridge100 route-to our utun <rif> */
 static int install(const char *tif, const char *taddr, const char *rif) {
 	if (!hs_net[0]) return -1;
-	del(PF_PASS); del(PF_NAT);
 	struct pf_rule nat; memset(&nat, 0, sizeof nat);
 	nat.action = PF_NAT; nat.af = AF_INET; nat.direction = PF_OUT;
 	strlcpy(nat.ifname, tif, IFNAMSIZ); strlcpy(nat.label, LABEL, sizeof nat.label);
@@ -152,14 +197,18 @@ static int install(const char *tif, const char *taddr, const char *rif) {
 	nat.rpool.proxy_port[0] = 50001; nat.rpool.proxy_port[1] = 65535;
 	nat.rpool.af = AF_INET;
 	if (add(PF_NAT, &nat, tif, 1, taddr) < 0) return -1;
+	for (int i = 0; i < who_n; i++) {
 	struct pf_rule f; memset(&f, 0, sizeof f);
 	f.action = PF_PASS; f.af = AF_INET; f.direction = PF_IN; f.quick = 1;
 	f.keep_state = PF_STATE_NORMAL; f.rt = PF_ROUTETO;
 	strlcpy(f.ifname, hs_if, IFNAMSIZ); strlcpy(f.label, LABEL, sizeof f.label);
-	cidr(&f.src.addr, hs_net, hs_bits);
+	cidr(&f.src.addr, who[i].net, who[i].bits);
 	cidr(&f.dst.addr, hs_net, hs_bits); f.dst.neg = 1;
 	f.rpool.af = AF_INET;
 	if (add(PF_PASS, &f, rif, 1, NULL) < 0) return -1;
+	}
+	/* the ones before only now: a connection opened in between would stay outside the VPN */
+	del_l(PF_PASS, LABEL, who_n); del_l(PF_NAT, LABEL, 1);
 	return 0;
 }
 
@@ -177,7 +226,7 @@ static void cidr6(struct pf_addr_wrap *w, const char *ip, int bits) {
 		w->v.a.mask.addr32[i] = b >= 32 ? 0xffffffffu : b <= 0 ? 0 : htonl(0xffffffffu << (32 - b));
 	}
 }
-static void v6_del(void) { del_l(PF_PASS, LABEL6); del_l(PF_DROP, LABEL6); }
+static void v6_del(void) { del_l(PF_PASS, LABEL6, 0); del_l(PF_DROP, LABEL6, 0); }
 /* Existing IPv6 connections from clients keep their pf state (checked before the rules); drop the
  * ones bound to the bridge, except link-local, so they reconnect and meet the block. */
 static void v6_kill_states(void) {
@@ -241,6 +290,19 @@ static int find_tun(char *name, char *addr) {
 }
 
 /* drop hotspot client states to the outside so existing flows pick up the new path */
+static int kill_moved(void) {
+	int n = 0;
+	for (int i = 0; i < who_moves; i++) {
+		struct pfioc_state_kill k; memset(&k, 0, sizeof k);
+		char ip[32]; struct in_addr a = { htonl(who_moved[i]) };
+		inet_ntop(AF_INET, &a, ip, sizeof ip);
+		k.psk_af = AF_INET;
+		cidr(&k.psk_src.addr, ip, 32);
+		cidr(&k.psk_dst.addr, hs_net, hs_bits); k.psk_dst.neg = 1;
+		if (ioctl(fd, DIOCKILLSTATES, &k) == 0) n += k.psk_af;
+	}
+	return n;
+}
 static int kill_states(void) {
 	struct pfioc_state_kill k; memset(&k, 0, sizeof k);
 	if (!hs_net[0]) return -1;
@@ -400,6 +462,15 @@ static int vpn_start(const char *id) {
 	return 0;
 }
 
+/* OkasiKit: a socket that gets a message whenever an interface gains or loses an IPv4 address. */
+static int address_events(void) {
+	/* sys/kern_event.h isn't in the iOS SDK: SYSPROTO_EVENT; Apple, network class, IPv4 subclass; SIOCSKEVFILT */
+	int s = socket(PF_SYSTEM, SOCK_RAW, 1);
+	struct { uint32_t vendor, class, subclass; } want = { 1, 1, 1 };
+	if (s >= 0 && (ioctl(s, _IOW('e', 2, want), &want) < 0 || fcntl(s, F_SETFL, O_NONBLOCK) < 0)) { close(s); s = -1; }
+	return s;
+}
+
 static int run(void) {
 	char own[IFNAMSIZ] = "", cur[IFNAMSIZ] = "", cur_net[40] = "", stat[160];
 	int kq = kqueue(), tries = 0;
@@ -410,7 +481,8 @@ static int run(void) {
 	int on = 1, sb = 1 << 20;
 	setsockopt(rs, IPPROTO_IP, IP_HDRINCL, &on, sizeof on);
 	setsockopt(rs, SOL_SOCKET, SO_SNDBUF, &sb, sizeof sb);
-	logf_("own utun %s%s", own, "");
+	int ev = address_events();
+	logf_("own utun %s%s", own, ev < 0 ? ", no kernel events: looking every second" : "");
 	unsigned long long pk = 0, by = 0, bad = 0, big = 0, err = 0, thr = 0, last = 0;
 	unsigned drop = 0;
 	int nelim = 0;
@@ -449,13 +521,16 @@ static int run(void) {
 			}
 			if (up && forwarding_on()) {
 				char net[40]; snprintf(net, sizeof net, "%s/%d", hs_net, hs_bits);
-				if (strcmp(n, cur) || strcmp(net, cur_net) || !count(PF_NAT) || !count(PF_PASS)) {
+				int had = who_n, list = who_read();
+				int all = strcmp(n, cur) || strcmp(net, cur_net) || !count(PF_NAT) || count(PF_PASS) != had || who_moves < 0;
+				if (list || all) {
 					unsigned idx = if_nametoindex(n);
 					setsockopt(rs, IPPROTO_IP, IP_BOUND_IF, &idx, sizeof idx);
 					int r = install(n, a, own);
-					snprintf(stat, sizeof stat, "%s %s, hotspot %s, killed %d states", a, r ? "FAIL" : "ok", net, r ? 0 : kill_states());
+					snprintf(stat, sizeof stat, "%s %s, hotspot %s, killed %d states", a, r ? "FAIL" : "ok", net, r ? 0 : all ? kill_states() : kill_moved());   /* the others' connections go on */
 					logf_("install %s %s", n, stat);
-					if (!r && !getenv("PFTUN_ALLOW_V6")) logf_("IPv6 leak block %s%s", v6_block() ? "FAILED (IPv6 may bypass the VPN)" : "on", "");
+					if (!r && who_only) v6_del();   /* hsdevices refuses it for the ones that use the VPN */
+					else if (!r && !getenv("PFTUN_ALLOW_V6")) logf_("IPv6 leak block %s%s", v6_block() ? "FAILED (IPv6 may bypass the VPN)" : "on", "");
 					if (!r) { strlcpy(cur, n, sizeof cur); strlcpy(cur_net, net, sizeof cur_net); } else cur[0] = 0;
 				}
 			} else if (cur[0]) { del(PF_PASS); del(PF_NAT); v6_del(); kill_states(); cur[0] = 0; logf_("cleared%s%s", "", ""); }
@@ -468,8 +543,13 @@ static int run(void) {
 		long long ms = now_ms();
 		if (ms - polled >= 100) { polled = ms; drop = throttle(nepid, nelim, &peak); }
 		fd_set rf; FD_ZERO(&rf); FD_SET(u, &rf); FD_SET(kq, &rf);
-		struct timeval tv = {1, 0};
-		if (select((u > kq ? u : kq) + 1, &rf, NULL, NULL, &tv) <= 0) continue;
+		/* OkasiKit: without a hotspot and its rules there is nothing to look after every second. An address that
+		 * comes or goes on any interface (hotspot or VPN on) ends the wait at once. */
+		int top = u > kq ? u : kq, rest = ev >= 0 && !cur[0] && !restart_at && !hs_detect();
+		if (ev >= 0) { FD_SET(ev, &rf); if (ev > top) top = ev; }
+		struct timeval tv = {rest ? 30 : 1, 0};
+		if (select(top + 1, &rf, NULL, NULL, &tv) <= 0) continue;
+		if (ev >= 0 && FD_ISSET(ev, &rf)) { ssize_t n; while ((n = read(ev, buf, sizeof buf)) > 0) {} if (n == 0 || errno != EAGAIN) { close(ev); ev = -1; } tick = 0; }
 		if (FD_ISSET(kq, &rf)) {
 			struct kevent ke; struct timespec z = {0, 0};
 			if (kevent(kq, NULL, 0, &ke, 1, &z) == 1) {

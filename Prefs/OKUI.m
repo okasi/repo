@@ -3,6 +3,12 @@
 #include <spawn.h>
 #import "../Shared/OKPrefs.h"
 
+void OKRespring(void) {
+    pid_t pid;
+    const char *args[] = { "sbreload", NULL };
+    posix_spawn(&pid, "/var/jb/usr/bin/sbreload", NULL, NULL, (char *const *)args, NULL);
+}
+
 UIColor *OKHex(UInt32 rgb) {
     return [UIColor colorWithRed:((rgb >> 16) & 0xff) / 255.0 green:((rgb >> 8) & 0xff) / 255.0 blue:(rgb & 0xff) / 255.0 alpha:1];
 }
@@ -59,9 +65,7 @@ UIImage *OKTile(NSString *symbol, UIColor *top, UIColor *bottom, CGFloat size) {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Respring?" message:@"Restarts SpringBoard so tweak changes load." preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:@"Respring" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
-        pid_t pid;
-        const char *args[] = { "sbreload", NULL };
-        posix_spawn(&pid, "/var/jb/usr/bin/sbreload", NULL, NULL, (char *const *)args, NULL);
+        OKRespring();
     }]];
     [self presentViewController:a animated:YES completion:nil];
 }

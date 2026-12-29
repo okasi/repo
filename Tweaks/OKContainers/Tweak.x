@@ -101,26 +101,53 @@ static MCMContainerIdentity *OKMakeIdentity(MCMUserIdentity *user, NSString *bid
     return nil;
 }
 
+// Tell SpringBoard which container the app opens with now; `value` is an OKReadyValue, or OK_READY_WORKING.
+#define OK_READY_WORKING 3
+static NSMutableDictionary<NSString *, NSNumber *> *gReady;   // bundle id -> notify token
+static NSMutableSet<NSString *> *gDone;                       // apps whose container is in place and published
+static void OKPublish(NSString *bid, uint64_t value) {
+    @synchronized (gReady) {
+        if (value == OK_READY_WORKING) [gDone removeObject:bid];
+        int token;
+        if (gReady[bid]) token = gReady[bid].intValue;
+        else {
+            if (notify_register_check(OKReadyName(bid).UTF8String, &token) != NOTIFY_STATUS_OK) return;
+            gReady[bid] = @(token);   // kept: the state lives as long as someone is registered
+        }
+        if (notify_set_state(token, value) != NOTIFY_STATUS_OK) return;
+        if (value != OK_READY_WORKING) [gDone addObject:bid];
+    }
+}
+
+static NSMutableSet<NSString *> *gWaiting;   // to map once the first lookup has shown the cache and the user
+
 // Point the kernel sandbox's container mapping for `bid` at whatever container
 // is active now. Never called on a class cache's queue (the cache lookups
 // below dispatch_sync onto it), so always hop to a global queue first.
 static void OKRemap(NSString *bid) {
+    OKPublish(bid, OK_READY_WORKING);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         MCMContainerCache *cache = gCache;
         MCMUserIdentity *user = gUser;
-        if (!cache || !user) return;
+        if (!cache || !user) { @synchronized (gWaiting) { [gWaiting addObject:bid]; } return; }
+        NSString *alt = OKAltFor(bid, MCM_CLASS_APP_DATA, NO);
         MCMContainerIdentity *ident = OKMakeIdentity(user, bid);
         MCMContainerCacheEntry *entry = ident ? [cache entryForContainerIdentity:ident error:NULL] : nil;   // redirected if an alternate is active
         NSURL *url = entry.containerPath.containerRootURL;
         if (!url) return;
+        NSString *got = [entry respondsToSelector:@selector(identifier)] ? [(id)entry identifier] : nil;
+        if (alt && got && ![got isEqual:alt]) return;   // its container is missing; not ready
         os_log(gLog, "sandbox mapping %{public}@ -> %{public}@", bid, url.path);
         [cache _concurrent_setSandboxContainerMappingForUserIdentity:user identifier:bid containerClass:MCM_CLASS_APP_DATA url:url];
+        NSString *now = OKAltFor(bid, MCM_CLASS_APP_DATA, NO);
+        if (now == alt || [now isEqual:alt]) OKPublish(bid, OKReadyValue(alt ? [alt substringFromIndex:OK_ALT_PREFIX.length] : @""));   // else a newer switch is on its way
     });
 }
 
 static void OKReload(void) {
     NSDictionary *prefs = OKReadPrefs();
-    NSDictionary *map = OKContainersActiveMap(OKContainersLoad());
+    NSDictionary *state = OKContainersLoad();
+    NSDictionary *map = OKContainersActiveMap(state);
     pthread_rwlock_wrlock(&gMapLock);
     NSDictionary *old = gMap ?: @{};
     gMap = map;
@@ -133,8 +160,14 @@ static void OKReload(void) {
 
     NSMutableSet *changed = [NSMutableSet setWithArray:old.allKeys];
     [changed addObjectsFromArray:map.allKeys];
-    for (NSString *bid in changed)
-        if (wasEnabled != gEnabled || ![old[bid] isEqual:map[bid]]) OKRemap(bid);
+    [changed addObjectsFromArray:[state[@"apps"] allKeys]];
+    for (NSString *bid in changed) {
+        BOOL done;
+        @synchronized (gReady) { done = [gDone containsObject:bid]; }
+        // Not done: this daemon just started (a switch may have come while it wasn't running), or the last try failed.
+        BOOL same = old[bid] == map[bid] || [old[bid] isEqual:map[bid]];
+        if (wasEnabled != gEnabled || !same || !done) OKRemap(bid);
+    }
 }
 
 @interface MCMContainerClassCache : NSObject
@@ -208,6 +241,11 @@ static NSString *OKFixKey(MCMContainerCacheEntry *entry, NSString *identifier) {
     if (!gConfig && [identity respondsToSelector:@selector(containerConfig)] && identity.containerClass == MCM_CLASS_APP_DATA) {
         gConfig = [identity containerConfig];
         if ([identity respondsToSelector:@selector(userIdentityCache)]) gUserCache = [identity userIdentityCache];
+    }
+    if (gUser) {
+        NSArray *waiting = nil;
+        @synchronized (gWaiting) { if (gWaiting.count) { waiting = gWaiting.allObjects; [gWaiting removeAllObjects]; } }
+        for (NSString *bid in waiting) OKRemap(bid);
     }
     return %orig;
 }
@@ -289,6 +327,9 @@ static BOOL OKHas(const char *cls, SEL sel, const char *ret) {
 %ctor {
     gLog = os_log_create("com.okasi.okasikit", "containers");
     gAltURLs = [NSMutableDictionary dictionary];
+    gReady = [NSMutableDictionary dictionary];
+    gDone = [NSMutableSet set];
+    gWaiting = [NSMutableSet set];
     // Containers only redirect when every piece is present; otherwise the
     // daemon runs untouched (and okctl still manages container state).
     BOOL core = OKHas("MCMContainerClassCache", @selector(cacheEntryForIdentifier:), "@")

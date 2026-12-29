@@ -19,6 +19,8 @@ UIColor *OKHex(UInt32 rgb);
 // Settings-style icon tile: a rounded gradient square with a white SF Symbol.
 UIImage *OKTile(NSString *symbol, UIColor *top, UIColor *bottom, CGFloat size);
 
+void OKRespring(void);
+
 // Base for every page: writes settings so the rest of the kit sees them.
 @interface OKListController : PSListController
 - (void)openSource;

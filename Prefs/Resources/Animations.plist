@@ -8,7 +8,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Speeds up SpringBoard’s animations (opening and closing apps, the app switcher, folders, unlocking) and, with Speed Up Apps Too, animations inside apps such as opening a page in Settings. Swipe-back gestures keep following your finger. Changes apply right away; apps already open pick them up too.</string>
+			<string>Speeds up SpringBoard’s animations (opening and closing apps, the app switcher, folders, unlocking) and, with Speed Up Apps Too, animations inside apps such as opening a page in Settings. Swipe-back gestures keep following your finger. Stop Tilt Movement keeps icons, page dots and wallpaper still when you tilt your iPhone. Changes apply right away; apps already open pick them up too.</string>
 			<key>label</key>
 			<string>Speed</string>
 		</dict>
@@ -74,6 +74,18 @@
 		</dict>
 		<dict>
 			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>animNoTilt</string>
+			<key>label</key>
+			<string>Stop Tilt Movement</string>
+		</dict>
+		<dict>
+			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
 			<string>TV Lock plays an old-TV switch-off when the screen locks. Button Pop-Outs push a black bulge out of the screen edge next to the button you press, like iOS 26.</string>
@@ -123,6 +135,202 @@
 			<string>PSButtonCell</string>
 			<key>label</key>
 			<string>Preview Pop-Outs</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Icons fly in when you unlock and out when an app opens, and apps grow from the middle of the screen and shrink back into it. Follows the speed above, takes the place of Skip Icon Fly-In on Unlock, and stays off while Reduce Motion is on.</string>
+			<key>label</key>
+			<string>iOS 6 Animations</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>classicAnimations</string>
+			<key>label</key>
+			<string>iOS 6 Animations</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>iOS 6 Home Screen</string>
+			<key>footerText</key>
+			<string>The glass dock with reflections, bold names, page dots and the round X of edit mode. For the icons themselves, and folders and badges in the same style, choose iOS 6 in Themes. The images are downloaded from Apple the first time (about 3 MB).</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>classicHome</string>
+			<key>label</key>
+			<string>iOS 6 Home Screen</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>iOS 6 Status Bar</string>
+			<key>footerText</key>
+			<string>The old signal bars, clock and battery: over the wallpaper on the Home Screen, and on black in apps. For iPhones with a Home button.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>classicStatusBar</string>
+			<key>label</key>
+			<string>iOS 6 Status Bar</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>The grey-blue keyboard with raised keys, in every app that uses iOS's own keyboard.</string>
+			<key>label</key>
+			<string>iOS 6 Keyboard</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>classicKeyboard</string>
+			<key>label</key>
+			<string>iOS 6 Keyboard</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Every emoji iOS 27 has, with Apple's own artwork: shown in all apps, and in the emoji keyboard with its search and skin tones. They are downloaded from Apple the first time (140 MB). Apps change the next time you open them, everything else after a respring. People on older iOS versions may see a question mark for the newest ones.</string>
+			<key>label</key>
+			<string>iOS 27 Emoji</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>newEmoji</string>
+			<key>label</key>
+			<string>iOS 27 Emoji</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>A light tap for every key you press: softer and deeper for space, firmer for Return. Works with any look of iOS's own keyboard, also when its Haptic switch in Sounds &amp; Haptics is off. Needs iOS 16 or later.</string>
+			<key>label</key>
+			<string>Keyboard Haptics</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>keyHaptics</string>
+			<key>label</key>
+			<string>Keyboard Haptics</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>The old lock, unlock, keyboard and charging sounds, and Tri-tone for new messages. They are downloaded from Apple the first time (about 110 KB). Sound pauses for a moment when you turn this on or off.</string>
+			<key>label</key>
+			<string>iOS 6 Sounds</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>classicSounds</string>
+			<key>label</key>
+			<string>iOS 6 Sounds</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>The square volume and ringer popup in the middle of the screen, and the blue Low Battery alert, exactly as in iOS 6. Its alert only has a Dismiss button; Low Power Mode stays in Control Center. Gradual Waves lights the speaker's three waves one by one as the volume rises; iOS 6 itself lights all or none.</string>
+			<key>label</key>
+			<string>iOS 6 Popups</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>classicPopups</string>
+			<key>label</key>
+			<string>iOS 6 Popups</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>classicWaves</string>
+			<key>label</key>
+			<string>Gradual Waves</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>previewVolume</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Preview Volume</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>previewRinger</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Preview Silent</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>previewLowBattery</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Preview Low Battery</string>
 		</dict>
 	</array>
 	<key>title</key>

@@ -33,6 +33,8 @@ extension Duration.UnitsFormatStyle: DiscreteFormatStyle {
   public func discreteInput(before i: Duration) -> Duration? { .seconds(i.components.seconds) - .milliseconds(1) }; public func input(before i: Duration) -> Duration? { i - .nanoseconds(1) }; public func input(after i: Duration) -> Duration? { i + .nanoseconds(1) }; public func discreteInput(after i: Duration) -> Duration? { .seconds(i.components.seconds + 1) } }
 extension FloatingPointFormatStyle.Currency { public func notation(_ n: NumberFormatStyleConfiguration.Notation) -> Self { self } }
 /// iOS 17 made UUID Comparable; see build.py.
+public struct OKAs_CGSize: Hashable { let width, height: CGFloat }
+public struct OKAs_CGPoint: Hashable { let x, y: CGFloat }
 public struct OKAs_UUID: Comparable { let id: UUID; public static func < (a: Self, b: Self) -> Bool { withUnsafeBytes(of: a.id.uuid) { x in withUnsafeBytes(of: b.id.uuid) { y in memcmp(x.baseAddress!, y.baseAddress!, 16) < 0 } } } }
 
 extension AttributedString.CharacterView {

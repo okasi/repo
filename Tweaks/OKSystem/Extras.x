@@ -132,6 +132,8 @@ static void XReapplySpeed(void) {
     }
 }
 
+BOOL OKClassicHUDOwns(CALayer *layer);   // ClassicHUD.x
+BOOL OKClassicMotionActive(void);         // ClassicMotion.x
 static BOOL xTVBusy;   // the TV lock animation is playing
 
 // Lock Screen <-> Home Screen: the cover sheet slides on a display-link spring
@@ -144,6 +146,27 @@ static BOOL xTVBusy;   // the TV lock animation is playing
 - (void)setInPlaceFriction:(double)c { XRemember(self, @"inPlaceFriction", c); %orig(c * xSpeed); }
 %end
 %end
+
+// Icons, page dots and wallpaper that shift when the iPhone is tilted. iOS stops
+// them this way itself in Low Power Mode; each reason counts once, however often
+// it's given, and the motion sensor rests while there is any.
+static BOOL xCanStill;
+static void XRecenter(UIView *v) {
+    // Taking an effect off undoes its shift; it comes back paused, for when the setting is turned off.
+    for (UIMotionEffect *e in v.motionEffects.copy) { [v removeMotionEffect:e]; [v addMotionEffect:e]; }
+    for (UIView *s in v.subviews) XRecenter(s);
+}
+static void XApplyStill(void) {
+    static BOOL still;
+    BOOL want = xCanStill && XB(@"animNoTilt");
+    if (want == still) return;
+    still = want;
+    SEL sel = want ? @selector(_beginSuspendingMotionEffectsForReason:) : @selector(_endSuspendingMotionEffectsForReason:);
+    ((void (*)(id, SEL, id))objc_msgSend)(UIView.class, sel, @"com.okasi.okasikit");
+    if (!want) return;
+    // The pause leaves everything where the last tilt put it.
+    for (UIWindow *w in ((NSArray *(*)(id, SEL, BOOL, BOOL))objc_msgSend)(UIWindow.class, @selector(allWindowsIncludingInternalWindows:onlyVisibleWindows:), YES, NO)) XRecenter(w);
+}
 
 // Unlocking: the Home Screen icons zoom in on the fly-in spring.
 %group SpeedFlyIn
@@ -167,12 +190,12 @@ static BOOL xTVBusy;   // the TV lock animation is playing
 %end
 // Fixed-length fades and transitions SpringBoard creates directly (springs are
 // already covered above, and repeating animations such as spinners are left alone).
-// The TV lock animation keeps its own timing.
+// The TV lock animation and the iOS 6 popups keep their own timing.
 %hook CALayer
 - (void)addAnimation:(CAAnimation *)anim forKey:(NSString *)key {
     if (xSpeed != 1 && !xTVBusy && anim && ![anim isKindOfClass:CASpringAnimation.class]
         && ([anim isKindOfClass:CABasicAnimation.class] || [anim isKindOfClass:CAKeyframeAnimation.class] || [anim isKindOfClass:CATransition.class])
-        && anim.duration > 0.05 && anim.duration < 1.5 && anim.repeatCount == 0 && anim.repeatDuration == 0 && !anim.autoreverses) {
+        && anim.duration > 0.05 && anim.duration < 1.5 && anim.repeatCount == 0 && anim.repeatDuration == 0 && !anim.autoreverses && !OKClassicHUDOwns(self)) {
         CAAnimation *fast = [anim copy];
         fast.speed = anim.speed * xSpeed;
         %orig(fast, key);
@@ -185,7 +208,7 @@ static BOOL xTVBusy;   // the TV lock animation is playing
 
 %group FlyIn
 %hook CSCoverSheetTransitionSettings
-- (BOOL)iconsFlyIn { return XB(@"animNoFlyIn") ? NO : %orig; }
+- (BOOL)iconsFlyIn { return XB(@"animNoFlyIn") || OKClassicMotionActive() ? NO : %orig; }   // the iOS 6 animations have their own
 %end
 %end
 
@@ -202,8 +225,13 @@ static BOOL xTVBusy;   // the TV lock animation is playing
 - (BOOL)screenIsOn;
 @end
 
+@interface SBSleepWakeHardwareButtonInteraction : NSObject
+- (void)_playLockSound;
+@end
+
 extern UIImage *_UICreateScreenUIImage(void) NS_RETURNS_RETAINED;
 static UIWindow *xTVWindow;
+static BOOL xTVCanSound;
 
 static BOOL XTVShouldPlay(void) {
     if (!XB(@"tvLock") || xTVBusy || UIAccessibilityIsReduceMotionEnabled()) return NO;
@@ -260,6 +288,38 @@ static void XTVPlay(void (^then)(void)) {
         }];
     }];
 }
+
+#pragma mark Clock icon
+
+// iOS moves the Clock icon's seconds hand ten times a second, and each time backboardd draws the whole screen
+// again: 12.5% of a core on that page, 7% with one move a second.
+static void XAfter(double s, dispatch_block_t b);
+@interface SBHClockApplicationIconImageView : UIView
++ (NSDate *)effectiveDate;
+@end
+// The display link behind it runs ten times a second too, for as long as the icon shows. After each move it rests
+// until the next whole second.
+%group ClockTick
+%hook SBHClockApplicationIconImageView
++ (void)_timerFired:(CADisplayLink *)link {
+    %orig;
+    if (!XB(@"clockTick") || ![link isKindOfClass:CADisplayLink.class] || link.paused) return;
+    double now = [[self effectiveDate] timeIntervalSinceReferenceDate];
+    link.paused = YES;
+    __weak CADisplayLink *weak = link;   // iOS lets go of it when the icon is no longer to be seen
+    XAfter(1.01 - (now - floor(now)), ^{ weak.paused = NO; });
+}
+- (void)_timerFiredWithComponents:(NSDateComponents *)c flags:(NSUInteger)flags {
+    static const void *kLast = &kLast;
+    if (XB(@"clockTick")) {
+        NSNumber *last = objc_getAssociatedObject(self, kLast), *now = @(c.second);
+        if (!(flags & (NSCalendarUnitMinute | NSCalendarUnitHour)) && [last isEqual:now]) return;
+        objc_setAssociatedObject(self, kLast, now, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    %orig;
+}
+%end
+%end
 
 // Charging chime: SpringBoard plays it from here when a power source connects.
 %group ChargeSound
@@ -357,6 +417,9 @@ static long XMagSafeMode(void) { return OKInt(xPrefs, @"magsafeAnimation"); }   
 %hook SBSleepWakeHardwareButtonInteraction
 - (void)_performSleep {
     if (!XTVShouldPlay()) { %orig; return; }
+    // iOS plays the lock sound from here, so it would come after the animation, half a second
+    // late. It plays once per press: %orig finds it done.
+    if (xTVCanSound) [self _playLockSound];
     XTVPlay(^{ %orig; });
 }
 %end
@@ -1050,7 +1113,14 @@ static void XSaveFeatures(void) {
 void OKThemesInit(NSMutableDictionary *features);
 void OKCompatInit(NSMutableDictionary *features);
 void OKClassicLockInit(NSMutableDictionary *features);
+void OKClassicHUDInit(NSMutableDictionary *features);
+void OKClassicMotionInit(NSMutableDictionary *features);
+void OKClassicBarInit(NSMutableDictionary *features);
+void OKClassicHomeInit(NSMutableDictionary *features);
 void OKHomeTorchInit(NSMutableDictionary *features);
+void OKDashInit(void);
+void OKSwitcherInit(NSMutableDictionary *features);
+void OKContainersInit(NSMutableDictionary *features);
 
 %ctor {
     if (![[NSProcessInfo processInfo].processName isEqualToString:@"SpringBoard"]) return;
@@ -1058,7 +1128,7 @@ void OKHomeTorchInit(NSMutableDictionary *features);
     xFeatures = [NSMutableDictionary dictionary];
     XLoadPrefs();
     int token;
-    notify_register_dispatch(OK_NOTIFY_APPLY, &token, dispatch_get_main_queue(), ^(int t) { XLoadPrefs(); XLPPrefsChanged(); });
+    notify_register_dispatch(OK_NOTIFY_APPLY, &token, dispatch_get_main_queue(), ^(int t) { XLoadPrefs(); XLPPrefsChanged(); XApplyStill(); });
     // "Preview" buttons on the Animations page.
     notify_register_dispatch("com.okasi.okasikit/preview-tv", &token, dispatch_get_main_queue(), ^(int t) {
         if (!xTVBusy && dlsym(RTLD_DEFAULT, "_UICreateScreenUIImage")) XTVPlay(nil);
@@ -1085,6 +1155,17 @@ void OKHomeTorchInit(NSMutableDictionary *features);
         && XHas(@"CSCoverSheetFlyInSettings", @selector(setIconsFlyInInteractiveResponseMin:), NO, "vd")
         && XHas(@"CSCoverSheetFlyInSettings", @selector(setIconsFlyInInteractiveResponseMax:), NO, "vd"))
         %init(SpeedFlyIn);
+    // Tweaks/OKApp/KeyHaptics.x does it, in each app; SpringBoard has the same UIKit.
+    if (XHas(@"UIKeyboardPreferencesController", @selector(visceral), NO, "q")) XFeature(@"keyHaptics");
+    // Tweaks/OKEmoji does it, in each process.
+    if (dlsym(RTLD_DEFAULT, "GSFontCopyFontFilePath") && dlsym(RTLD_DEFAULT, "GSFontCacheGetData") && XHas(@"EMFEmojiCategory", NSSelectorFromString(@"PeopleEmoji"), YES, "@")) XFeature(@"newEmoji");
+    xCanStill = XHas(@"UIView", @selector(_beginSuspendingMotionEffectsForReason:), YES, "v@")
+        && XHas(@"UIView", @selector(_endSuspendingMotionEffectsForReason:), YES, "v@")
+        && XHas(@"UIWindow", @selector(allWindowsIncludingInternalWindows:onlyVisibleWindows:), YES, "@BB");
+    if (xCanStill) {
+        XFeature(@"noTilt");
+        dispatch_async(dispatch_get_main_queue(), ^{ XApplyStill(); });
+    }
     if (XHas(@"CSCoverSheetTransitionSettings", @selector(iconsFlyIn), NO, "B")) { %init(FlyIn); XFeature(@"flyIn"); }
     if (XHas(@"SBIconView", @selector(setEditingAnimationStrength:), NO, "vd")) { %init(Jiggle); XFeature(@"jiggle"); }
     if (XHas(@"SBSleepWakeHardwareButtonInteraction", @selector(_performSleep), NO, "v")
@@ -1092,7 +1173,10 @@ void OKHomeTorchInit(NSMutableDictionary *features);
         && XHas(@"SBBacklightController", @selector(sharedInstanceIfExists), YES, "@")
         && XHas(@"SBBacklightController", @selector(screenIsOn), NO, "B")
         && dlsym(RTLD_DEFAULT, "_UICreateScreenUIImage"))
-        { %init(TVLock); XFeature(@"tvLock"); }
+    {
+        xTVCanSound = XHas(@"SBSleepWakeHardwareButtonInteraction", @selector(_playLockSound), NO, "v");
+        %init(TVLock); XFeature(@"tvLock");
+    }
     if (XHas(@"SpringBoard", @selector(_handlePhysicalButtonEvent:), NO, "B@")
         && XHas(@"SBLockHardwareButton", @selector(buttonDown:), NO, "v@")
 ) {
@@ -1138,7 +1222,17 @@ void OKHomeTorchInit(NSMutableDictionary *features);
     OKThemesInit(xFeatures);
     OKCompatInit(xFeatures);
     OKClassicLockInit(xFeatures);
+    OKClassicHUDInit(xFeatures);
+    OKClassicMotionInit(xFeatures);
+    OKClassicBarInit(xFeatures);
+    OKClassicHomeInit(xFeatures);
     OKHomeTorchInit(xFeatures);
+    OKDashInit();
+    OKSwitcherInit(xFeatures);
+    if (XHas(@"SBHClockApplicationIconImageView", @selector(_timerFiredWithComponents:flags:), NO, "v@Q")
+        && XHas(@"SBHClockApplicationIconImageView", @selector(_timerFired:), YES, "v@")
+        && XHas(@"SBHClockApplicationIconImageView", @selector(effectiveDate), YES, "@")) { %init(ClockTick); XFeature(@"clockTick"); }
+    OKContainersInit(xFeatures);
     if (XHas(@"SBUIController", @selector(playChargingChimeIfAppropriate), NO, "v")) { %init(ChargeSound); XFeature(@"chargeSound"); }
     if (XHas(@"CSPowerChangeObserver", @selector(update), NO, "v")
         && XHas(@"CSPowerChangeObserver", @selector(isConnectedToPower), NO, "B")

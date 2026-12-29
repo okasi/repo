@@ -1,15 +1,30 @@
 #import <objc/message.h>
 // Settings → OkasiKit: the hero header, one row per area of the kit (each
-// with its own page), and AntiDarkSword's pane folded in as "Security".
+// with its own page), and the exploit protection's own pane as "Security".
 #import <Preferences/PSTableCell.h>
 #import "OKUI.h"
 #import "OKHeroView.h"
+#import "OKHistoryController.h"
+#import "OKContainerController.h"
+#import "OKDeviceController.h"
+#import "../Shared/OKHotspot.h"
 #import "../Shared/OKContainersState.h"
 #import "../Shared/OKThemes.h"
+#import "../Shared/OKSounds.h"
+#import "../Shared/OKLook.h"
+#import "../Shared/OKEmoji.h"
+#import "../Shared/OKDNS.h"
+#import "../Shared/OKDash.h"
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <notify.h>
 
 #define ADS_BUNDLE @"/var/jb/Library/PreferenceBundles/AntiDarkSwordPrefs.bundle"
 
+@interface PSSpecifier (OKKeyboard)
+- (void)setKeyboardType:(UIKeyboardType)type autoCaps:(UITextAutocapitalizationType)caps autoCorrection:(UITextAutocorrectionType)correction;
+@end
 @interface LSApplicationProxy : NSObject
 + (instancetype)applicationProxyForIdentifier:(NSString *)identifier;
 @property (readonly) NSString *localizedName;
@@ -25,11 +40,14 @@ static NSDictionary<NSString *, OKSection *> *OKSections(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         d = @{
-            @"security": [OKSection title:@"Security" subtitle:@"Exploit protection" symbol:@"shield.lefthalf.filled" color:0xFF6B6B color2:0xE5243B plist:nil blurb:nil],
-            @"hotspot": [OKSection title:@"Personal Hotspot" subtitle:@"Keep awake · VPN sharing" symbol:@"personalhotspot" color:0x5EE584 color2:0x26B045 plist:@"Hotspot"
-                                   blurb:@"Keep the hotspot alive, keep locked clients connected, and share your VPN with everything on it."],
+            @"security": [OKSection title:@"Security" subtitle:@"Exploit protection · fixes" symbol:@"shield.lefthalf.filled" color:0xFF6B6B color2:0xE5243B plist:nil
+                                    blurb:@"Harden Safari, Messages and other apps against exploits, and patch bugs Apple never fixed on this iOS."],
+            @"hotspot": [OKSection title:@"Personal Hotspot" subtitle:@"Keep awake · VPN · devices" symbol:@"personalhotspot" color:0x5EE584 color2:0x26B045 plist:@"Hotspot"
+                                   blurb:@"Keep the hotspot alive, keep locked clients connected, share your VPN, and decide what each device on it may use."],
             @"remote": [OKSection title:@"Remote Access" subtitle:@"Tailscale · hotspot devices" symbol:@"globe" color:0x7C9CFF color2:0x3F51E0 plist:@"RemoteAccess"
                                   blurb:@"Reach this iPhone, and every device on its hotspot, from anywhere through your Tailscale account."],
+            @"dns": [OKSection title:@"Private DNS" subtitle:@"Block ads · encrypted lookups" symbol:@"hand.raised.fill" color:0x5AD1C8 color2:0x1487A8 plist:@"DNS"
+                               blurb:@"Block ads and trackers in every app, and keep your network from seeing which sites you look up."],
             @"update": [OKSection title:@"Software Update" subtitle:@"Badge · OTA blocking" symbol:@"gearshape.2.fill" color:0xA9A9B3 color2:0x6E6E78 plist:@"Update"
                                   blurb:@"No red badge, no surprise downloads. Stay on the firmware your jailbreak needs."],
             @"appstore": [OKSection title:@"App Store" subtitle:@"Any version · newer-iOS apps" symbol:@"arrow.down.app.fill" color:0x52B6FF color2:0x1570F0 plist:@"AppStore"
@@ -50,8 +68,8 @@ static NSDictionary<NSString *, OKSection *> *OKSections(void) {
                                          blurb:@"Banners and Lock Screen notifications wear their app's colours."],
             @"controlcenter": [OKSection title:@"Control Center" subtitle:@"Real Wi-Fi & Bluetooth off" symbol:@"switch.2" color:0x7FA8FF color2:0x3D5AFE plist:@"ControlCenter"
                                          blurb:@"Make the Wi-Fi and Bluetooth buttons actually switch the radios off."],
-            @"battery": [OKSection title:@"Battery" subtitle:@"Charge limit · always charge · MagSafe ring" symbol:@"battery.75" color:0xB4F05A color2:0x34C759 plist:@"Battery"
-                                   blurb:@"Stop charging at a level you choose, or never let iOS pause it, with the MagSafe charging ring, an optional silent plug-in and Low Power Mode while idle."],
+            @"battery": [OKSection title:@"Battery" subtitle:@"History · charge limit · MagSafe ring" symbol:@"battery.75" color:0xB4F05A color2:0x34C759 plist:@"Battery"
+                                   blurb:@"See how the battery is doing over time, stop charging at a level you choose, or never let iOS pause it, with the MagSafe charging ring, an optional silent plug-in and Low Power Mode while idle."],
             @"cleanup": [OKSection title:@"Clean Up" subtitle:@"Caches · logs · leftovers" symbol:@"sparkles" color:0x6FD8FF color2:0x1E9BEF plist:@"CleanUp"
                                    blurb:@"Clear caches, crash logs and leftover downloads in one tap."],
             @"extras": [OKSection title:@"Recommended" subtitle:@"Solid Glass · SFSymbols" symbol:@"star.fill" color:0xFFD54F color2:0xFFA000 plist:@"Extras"
@@ -63,7 +81,7 @@ static NSDictionary<NSString *, OKSection *> *OKSections(void) {
 
 // Root rows, grouped like Settings: protection & network, apps, look & feel, system, more.
 static NSArray<NSArray<NSString *> *> *OKSectionGroups(void) {
-    return @[ @[ @"security", @"hotspot", @"remote", @"update" ],
+    return @[ @[ @"security", @"dns", @"hotspot", @"remote", @"update" ],
               @[ @"appstore", @"containers", @"keeprunning" ],
               @[ @"animations", @"themes", @"lockscreen", @"notifications", @"controlcenter" ],
               @[ @"battery", @"performance", @"cleanup" ],
@@ -74,7 +92,7 @@ static NSArray<NSArray<NSString *> *> *OKSectionGroups(void) {
 // standard iOS 27 look, so it's listed as "Default (iOS 27)" (the folder and
 // the saved setting keep the real name).
 static NSString *OKThemeDisplayName(NSString *name) {
-    return [name isEqualToString:@"Light"] ? @"Default (iOS 27)" : name;
+    return [name isEqualToString:@"Light"] ? @"Default (iOS 27)" : [name isEqualToString:OK_IOS6_THEME] ? @"iOS 6" : name;
 }
 
 // The theme in use, or @"" for Apple's icons.
@@ -94,6 +112,28 @@ static void OKSetChecked(UITableViewCell *c, BOOL on) {
 
 static NSString *OKBytes(unsigned long long b) {
     return [NSByteCountFormatter stringFromByteCount:(long long)b countStyle:NSByteCountFormatterCountStyleFile];
+}
+
+// Link cells don't draw a getter's value on every iOS, so put it in the cell's value label ourselves
+// (adding one if the cell style has none).
+static void OKSetRowValue(UITableViewCell *cell, NSString *text) {
+    UILabel *l = cell.detailTextLabel;
+    if (l) { l.text = text; return; }
+    l = [cell.contentView viewWithTag:0x0C];
+    if (!l) {
+        l = [UILabel new];
+        l.tag = 0x0C;
+        l.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        l.textColor = UIColor.secondaryLabelColor;
+        l.textAlignment = NSTextAlignmentRight;
+        l.translatesAutoresizingMaskIntoConstraints = NO;
+        [cell.contentView addSubview:l];
+        [NSLayoutConstraint activateConstraints:@[
+            [l.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-4],
+            [l.centerYAnchor constraintEqualToAnchor:cell.contentView.centerYAnchor],
+        ]];
+    }
+    l.text = text;
 }
 
 #pragma mark - Root
@@ -117,7 +157,7 @@ static NSString *OKBytes(unsigned long long b) {
     if (_specifiers) return _specifiers;
     NSMutableArray *specs = [NSMutableArray array];
 
-    // AntiDarkSword keeps its own pane (and code); it is reached from here only.
+    // Exploit protection keeps its own pane and code (vendor/); it is reached from here only.
     Class ads = nil;
     NSBundle *adsBundle = [NSBundle bundleWithPath:ADS_BUNDLE];
     if ([adsBundle load]) ads = adsBundle.principalClass ?: NSClassFromString(@"AntiDarkSwordPrefsRootListController");
@@ -131,7 +171,7 @@ static NSString *OKBytes(unsigned long long b) {
     }
 
     PSSpecifier *about = [PSSpecifier groupSpecifierWithName:nil];
-    [about setProperty:[NSString stringWithFormat:@"OkasiKit %s by okasi · GPL-3.0\n\nAntiDarkSword by EolnMsuk · ios-hotspot-vpn-keepalive by maliv2 · version list and version spoof ideas from MuffinStore and appstoretroller (mineek) · service list from flylarb/iOS-Performance-Tweaks · Containers inspired by Crane (opa334) · Animations, Keep Running, Notifications, Control Center, Battery and Clean Up are OkasiKit's own takes on Speedster, TVLock, PopOutButtons, Immortalizer, Velvet, RealCC, ChargeLimiter, MagSafe Enabler and iCleaner.", OK_VERSION] forKey:@"footerText"];
+    [about setProperty:[NSString stringWithFormat:@"OkasiKit %s by okasi · GPL-3.0\n\nios-hotspot-vpn-keepalive by maliv2 · version list and version spoof ideas from MuffinStore and appstoretroller (mineek) · service list from flylarb/iOS-Performance-Tweaks · Containers inspired by Crane (opa334) · Animations, Keep Running, Notifications, Control Center, Battery and Clean Up are OkasiKit's own takes on Speedster, TVLock, PopOutButtons, Immortalizer, Velvet, RealCC, ChargeLimiter, MagSafe Enabler and iCleaner.", OK_VERSION] forKey:@"footerText"];
     [about setProperty:@1 forKey:@"footerAlignment"];
     [specs addObject:about];
 
@@ -173,7 +213,7 @@ static NSString *OKBytes(unsigned long long b) {
         return n ? [NSString stringWithFormat:@"%lu Switched", (unsigned long)n] : @"On";
     }
     if ([sid isEqual:@"performance"]) {
-        if (!OKBool(p, @"perfEnabled")) return @"Off";
+        if (!OKBool(p, @"perfEnabled")) return OKBool(p, @"siriOff") ? @"Siri Off" : @"Off";
         NSUInteger n = 0;
         for (NSString *l in OKPerfServices()) { id v = p[[@"perf." stringByAppendingString:l]]; if (!v || [v boolValue]) n++; }
         return [NSString stringWithFormat:@"%lu Trimmed", (unsigned long)n];
@@ -184,7 +224,8 @@ static NSString *OKBytes(unsigned long long b) {
     }
     if ([sid isEqual:@"animations"]) {
         double sp = [p[@"animSpeed"] doubleValue];
-        NSUInteger fx = OKBool(p, @"tvLock") + OKBool(p, @"popOutButtons") + OKBool(p, @"animNoFlyIn") + OKBool(p, @"animNoJiggle");
+        NSUInteger fx = OKBool(p, @"tvLock") + OKBool(p, @"popOutButtons") + OKBool(p, @"animNoFlyIn") + OKBool(p, @"animNoJiggle") + OKBool(p, @"animNoTilt")
+            + OKBool(p, @"classicAnimations") + OKBool(p, @"classicKeyboard") + OKBool(p, @"classicSounds") + OKBool(p, @"classicHome") + OKBool(p, @"classicStatusBar") + OKBool(p, @"classicPopups") + OKBool(p, @"keyHaptics") + OKBool(p, @"newEmoji");
         if (sp > 1.01) return [NSString stringWithFormat:@"%@×", @(sp)];
         return fx ? @"On" : @"Off";
     }
@@ -193,9 +234,13 @@ static NSString *OKBytes(unsigned long long b) {
         if (!OKBool(p, @"themingEnabled") || !t.count) return @"Off";
         return OKThemeDisplayName(t[0]);
     }
-    if ([sid isEqual:@"lockscreen"]) return OKBool(p, @"skipLockScreen") ? @"Skipped" : OKBool(p, @"classicLock") ? @"iOS 6" : OKBool(p, @"homeTorch") ? @"On" : @"Off";
+    if ([sid isEqual:@"lockscreen"]) return OKBool(p, @"skipLockScreen") ? @"Skipped" : OKBool(p, @"classicLock") ? @"iOS 6" : OKBool(p, @"homeTorch") || OKBool(p, @"classicBattery") ? @"On" : @"Off";
     if ([sid isEqual:@"notifications"]) return OKBool(p, @"bannerTint") ? @"Tinted" : @"Off";
     if ([sid isEqual:@"controlcenter"]) return OKBool(p, @"ccWifiOff") || OKBool(p, @"ccBluetoothOff") ? @"On" : @"Off";
+    if ([sid isEqual:@"dns"]) {
+        NSDictionary *d = OKDNSProvider(p[@"dnsProvider"]);
+        return !d || [d[@"id"] isEqual:@"system"] ? @"Off" : d[@"name"];
+    }
     if ([sid isEqual:@"battery"]) {
         if (OKBool(p, @"chargeLimitEnabled")) return [NSString stringWithFormat:@"%ld%%", (long)(OKInt(p, @"chargeLimit") ?: 80)];
         return OKBool(p, @"chargeSound") ? @"Off" : @"Silent";
@@ -207,30 +252,10 @@ static NSString *OKBytes(unsigned long long b) {
     return nil;
 }
 
-// Link cells don't draw a getter's value on every iOS, so put the status in
-// the cell's value label ourselves (adding one if the cell style has none).
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *cell = [super tableView:tv cellForRowAtIndexPath:ip];
     PSSpecifier *s = [self specifierAtIndexPath:ip];
-    if (![s propertyForKey:@"id"]) return cell;
-    NSString *status = [self statusFor:s];
-    UILabel *l = cell.detailTextLabel;
-    if (l) { l.text = status; return cell; }
-    l = [cell.contentView viewWithTag:0x0C];
-    if (!l) {
-        l = [UILabel new];
-        l.tag = 0x0C;
-        l.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-        l.textColor = UIColor.secondaryLabelColor;
-        l.textAlignment = NSTextAlignmentRight;
-        l.translatesAutoresizingMaskIntoConstraints = NO;
-        [cell.contentView addSubview:l];
-        [NSLayoutConstraint activateConstraints:@[
-            [l.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-4],
-            [l.centerYAnchor constraintEqualToAnchor:cell.contentView.centerYAnchor],
-        ]];
-    }
-    l.text = status;
+    if ([s propertyForKey:@"id"]) OKSetRowValue(cell, [self statusFor:s]);
     return cell;
 }
 
@@ -240,7 +265,9 @@ static NSString *OKBytes(unsigned long long b) {
     NSMutableDictionary *on = [p mutableCopy];
     on[@"_fast"] = @([p[@"animSpeed"] doubleValue] > 1.01);
     on[@"_kept"] = @((!p[@"keepAliveEnabled"] || OKBool(p, @"keepAliveEnabled")) && [p[@"keepAliveApps"] isKindOfClass:NSArray.class] && [p[@"keepAliveApps"] count] > 0);
+    on[@"_dns"] = @(![p[@"dnsProvider"] isEqual:@"system"]);
     NSArray *defs = @[
+        @[ @"Private DNS", @"hand.raised.fill", @"_dns", @"dns" ],
         @[ @"Hotspot", @"personalhotspot", @"hotspotKeepAwake", @"hotspot" ],
         @[ @"VPN Share", @"lock.shield.fill", @"hotspotVPN", @"hotspot" ],
         @[ @"Remote", @"globe", @"tailscaleEnabled", @"remote" ],
@@ -373,6 +400,19 @@ static long OKLimitStep(float v) { return MIN(100, MAX(50, lroundf(v / 5) * 5));
     OKSectionHeader *_header;
     CGFloat _headerWidth;
     int _tsToken;   // Remote Access: okctl's state-changed notification
+    int _dnsToken;  // Private DNS: the same
+    int _hsToken;   // Personal Hotspot: hsdevices' fresh numbers
+    int _soundsToken;   // Animations: the iOS 6 sounds have come, or couldn't be had
+    BOOL _soundsBusy;
+    int _lookToken;     // the same for the images of iOS 6's Home Screen and status bar
+    BOOL _lookBusy;
+    int _emojiToken;    // the same for the iOS 27 emoji
+    BOOL _emojiBusy;
+    int _themeToken;   // Themes: a theme was installed or removed, or the iOS 6 icons have come
+    BOOL _themeBusy;   // the iOS 6 icons were chosen here and are on their way
+    dispatch_source_t _hsWatch;
+    NSArray *_hsShown;
+    BOOL _dnsBusy, _unlocking;  // chosen, and okctl hasn't answered yet
     __weak UISlider *_limitSlider;   // Battery's Stop At slider
 }
 
@@ -390,17 +430,35 @@ static long OKLimitStep(float v) { return MIN(100, MAX(50, lroundf(v / 5) * 5));
     if ([plist isEqual:@"Containers"]) [specs addObjectsFromArray:[self containerRows]];
     if ([plist isEqual:@"KeepRunning"]) [specs addObjectsFromArray:[self keepRows]];
     if ([plist isEqual:@"Themes"]) [specs addObjectsFromArray:[self themeRows]];
-    if ([plist isEqual:@"Battery"]) [specs addObjectsFromArray:[self batteryRows]];
+    if ([plist isEqual:@"Hotspot"]) {
+        NSUInteger i = [specs indexOfObjectPassingTest:^BOOL(PSSpecifier *s, NSUInteger idx, BOOL *stop) { return [[s propertyForKey:@"key"] isEqual:@"hotspotAskNew"]; }];
+        NSArray *rows = [self controlledRows];
+        if (i != NSNotFound) [specs insertObjects:rows atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(i + 1, rows.count)]];
+    }
+    if ([plist isEqual:@"DNS"]) [specs addObjectsFromArray:[self dnsRows]];
+    if ([plist isEqual:@"Animations"] && OKBool(OKReadPrefs(), @"newEmoji") && !OKEmojiReady()) {
+        NSUInteger i = [specs indexOfObjectPassingTest:^BOOL(PSSpecifier *s, NSUInteger idx, BOOL *stop) { return [[s propertyForKey:@"key"] isEqual:@"newEmoji"]; }];
+        if (i != NSNotFound && i) [(PSSpecifier *)specs[i - 1] setProperty:@"Downloading 140 MB from Apple and preparing the emoji. This takes about half a minute on a fast connection. You can leave this page meanwhile." forKey:@"footerText"];
+    }
+    if ([plist isEqual:@"Battery"]) {
+        PSSpecifier *h = [PSSpecifier preferenceSpecifierNamed:@"Battery History" target:self set:nil get:nil detail:OKHistoryController.class cell:PSLinkCell edit:nil];
+        h.identifier = @"history";
+        [specs insertObjects:@[ [PSSpecifier groupSpecifierWithName:nil], h ] atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 2)]];
+        [specs addObjectsFromArray:[self batteryRows]];
+    }
     if ([plist isEqual:@"CleanUp"]) [specs addObjectsFromArray:[self cleanRows]];
     if ([plist isEqual:@"RemoteAccess"]) {
         // Status and Log In right under the Tailscale switch.
         NSUInteger i = [specs indexOfObjectPassingTest:^BOOL(PSSpecifier *s, NSUInteger idx, BOOL *stop) { return [[s propertyForKey:@"key"] isEqual:@"tailscaleEnabled"]; }];
         NSArray *rows = [self tailscaleRows];
         if (i != NSNotFound) [specs insertObjects:rows atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(i + 1, rows.count)]];
+        i = [specs indexOfObjectPassingTest:^BOOL(PSSpecifier *s, NSUInteger idx, BOOL *stop) { return [[s propertyForKey:@"key"] isEqual:@"dashEnabled"]; }];
+        rows = [self dashRows];
+        if (i != NSNotFound) [specs insertObjects:rows atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(i + 1, rows.count)]];
         [specs addObjectsFromArray:[self hotspotDeviceRows]];
     }
     // Controls that only matter while their master switch is on.
-    NSDictionary *deps = @{ @"tailscaleShareHotspot": @"tailscaleEnabled", @"chargeLimit": @"chargeLimitEnabled", @"bannerTintStrength": @"bannerTint", @"bannerBorder": @"bannerTint" };
+    NSDictionary *deps = @{ @"hotspotAskNew": @"hotspotDevices", @"tailscaleShareHotspot": @"tailscaleEnabled", @"dashScreen": @"dashEnabled", @"dashLAN": @"dashEnabled", @"chargeLimit": @"chargeLimitEnabled", @"bannerTintStrength": @"bannerTint", @"bannerBorder": @"bannerTint", @"classicWaves": @"classicPopups" };
     NSDictionary *prefs = OKReadPrefs();
     for (PSSpecifier *s in specs) {
         NSString *master = deps[[s propertyForKey:@"key"] ?: @""];
@@ -409,9 +467,9 @@ static long OKLimitStep(float v) { return MIN(100, MAX(50, lroundf(v / 5) * 5));
     // Features SpringBoard couldn't hook on this iOS version (it records the ones it could).
     NSDictionary *feat = [NSDictionary dictionaryWithContentsOfFile:OK_FEATURES_PATH];
     if (feat) {
-        NSDictionary *need = @{ @"animSpeed": @"speed", @"animNoFlyIn": @"flyIn", @"animNoJiggle": @"jiggle", @"tvLock": @"tvLock",
+        NSDictionary *need = @{ @"animSpeed": @"speed", @"animNoFlyIn": @"flyIn", @"animNoJiggle": @"jiggle", @"animNoTilt": @"noTilt", @"tvLock": @"tvLock",
                                 @"popOutButtons": @"popOut", @"keepAliveEnabled": @"keepAlive", @"bannerTint": @"banners",
-                                @"bannerBorder": @"banners", @"bannerTintStrength": @"banners", @"ccWifiOff": @"ccWifi", @"ccBluetoothOff": @"ccBluetooth", @"themingEnabled": @"themes", @"chargeSound": @"chargeSound", @"magsafeAnimation": @"magsafe", @"skipLockScreen": @"skipLock", @"classicLock": @"classicLock", @"homeTorch": @"homeTorch", @"autoLowPower": @"autoLowPower", @"compatMissingAPIs": @"compat" };
+                                @"bannerBorder": @"banners", @"bannerTintStrength": @"banners", @"ccWifiOff": @"ccWifi", @"ccBluetoothOff": @"ccBluetooth", @"themingEnabled": @"themes", @"chargeSound": @"chargeSound", @"magsafeAnimation": @"magsafe", @"skipLockScreen": @"skipLock", @"classicLock": @"classicLock", @"classicPopups": @"classicPopups", @"classicWaves": @"classicPopups", @"classicAnimations": @"classicMotion", @"classicHome": @"classicHome", @"classicStatusBar": @"classicStatusBar", @"keyHaptics": @"keyHaptics", @"newEmoji": @"newEmoji", @"classicBattery": @"classicBattery", @"homeTorch": @"homeTorch", @"closeAll": @"closeAll", @"clockTick": @"clockTick", @"containersEnabled": @"containers", @"autoLowPower": @"autoLowPower", @"compatMissingAPIs": @"compat" };
         NSMutableArray *missing = [NSMutableArray array];
         for (PSSpecifier *s in specs) {
             NSString *f = need[[s propertyForKey:@"key"] ?: @""];
@@ -442,29 +500,45 @@ static long OKLimitStep(float v) { return MIN(100, MAX(50, lroundf(v / 5) * 5));
     return _specifiers;
 }
 
-// Containers page: which apps have extra containers, and which one is active.
+// Containers page: every app that has containers, and a page for each of them.
 - (NSArray *)containerRows {
     NSDictionary *apps = OKContainersLoad()[@"apps"];
-    if (!apps.count) return @[];
     NSMutableArray *rows = [NSMutableArray array];
-    PSSpecifier *g = [PSSpecifier groupSpecifierWithName:@"Apps"];
-    [g setProperty:@"Switch containers from each app's icon menu." forKey:@"footerText"];
-    [rows addObject:g];
     for (NSString *bid in [apps.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
         NSDictionary *app = apps[bid];
-        NSString *active = @"Default";
-        NSUInteger n = 0;
-        for (NSDictionary *c in app[@"containers"]) {
-            if ([c[@"deleted"] boolValue]) continue;
-            n++;
-            if ([c[@"id"] isEqual:app[@"active"]]) active = c[@"name"] ?: @"Unnamed";
+        NSMutableArray *all = [NSMutableArray arrayWithObject:@""];
+        for (NSDictionary *c in app[@"containers"]) if (![c[@"deleted"] boolValue]) [all addObject:c[@"id"]];
+        if (all.count == 1 && !app[@"def"]) continue;   // only something left to erase
+        [rows addObject:[PSSpecifier groupSpecifierWithName:[(LSApplicationProxy *)[NSClassFromString(@"LSApplicationProxy") applicationProxyForIdentifier:bid] localizedName] ?: bid]];
+        for (NSString *cid in all) {
+            NSDictionary *c = OKContainer(app, cid);
+            PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:cid.length ? c[@"name"] ?: @"Unnamed" : @"Default" target:self set:nil get:@selector(valueFor:) detail:OKContainerController.class cell:PSLinkCell edit:nil];
+            NSString *sum = OKContainerSummary(c);
+            BOOL open = all.count > 1 && [app[@"active"] isEqual:cid];
+            [s setProperty:open ? (sum.length ? [@"In Use · " stringByAppendingString:sum] : @"In Use") : sum forKey:@"okValue"];
+            [s setProperty:bid forKey:@"okApp"];
+            [s setProperty:cid forKey:@"okContainer"];
+            s.identifier = OKNetID(bid, cid);   // the Home Screen's menu opens containers/<this>
+            [rows addObject:s];
         }
-        NSString *name = [(LSApplicationProxy *)[NSClassFromString(@"LSApplicationProxy") applicationProxyForIdentifier:bid] localizedName] ?: bid;
-        PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:name target:self set:nil get:@selector(valueFor:) detail:nil cell:PSTitleValueCell edit:nil];
-        [s setProperty:[NSString stringWithFormat:@"%@ · %lu more", active, (unsigned long)n] forKey:@"okValue"];
-        [rows addObject:s];
     }
     return rows;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *cell = [super tableView:tv cellForRowAtIndexPath:ip];
+    PSSpecifier *s = [self specifierAtIndexPath:ip];
+    if ([s propertyForKey:@"okContainer"]) OKSetRowValue(cell, [self valueFor:s]);
+    return cell;
+}
+
+- (BOOL)anyLocked {
+    NSDictionary *apps = OKContainersLoad()[@"apps"];
+    for (NSString *bid in apps) {
+        if ([apps[bid][@"def"][@"lock"] boolValue]) return YES;
+        for (NSDictionary *c in apps[bid][@"containers"]) if ([c[@"lock"] boolValue]) return YES;
+    }
+    return NO;
 }
 
 - (id)valueFor:(PSSpecifier *)s { return [s propertyForKey:@"okValue"]; }
@@ -506,7 +580,6 @@ static long OKLimitStep(float v) { return MIN(100, MAX(50, lroundf(v / 5) * 5));
     notify_post(OK_NOTIFY_APPLY);
 }
 
-// Themes page: every installed theme, the chosen one first.
 // Themes page: a pick-one list, like Settings' own choice lists. "Default
 // Icons" means no theme; tapping a theme makes it the only one in use.
 static UIImage *OKRowIcon(UIImage *src, UIColor *fill, NSString *symbol) {
@@ -522,14 +595,15 @@ static UIImage *OKRowIcon(UIImage *src, UIColor *fill, NSString *symbol) {
 }
 
 - (NSArray *)themeRows {
-    NSArray *installed = OKInstalledThemes();
+    NSMutableArray *themes = [OKInstalledThemes() mutableCopy];
+    if (![themes containsObject:OK_IOS6_THEME]) [themes addObject:OK_IOS6_THEME];   // downloaded when it's chosen
+    [themes sortUsingComparator:^(NSString *a, NSString *b) { return [OKThemeDisplayName(a) localizedStandardCompare:OKThemeDisplayName(b)]; }];
     PSSpecifier *g = [PSSpecifier groupSpecifierWithName:@"Icon Theme"];
-    [g setProperty:installed.count
-        ? @"Choose one. Only one theme can be used at a time; picking another replaces it. Original Icons are Apple's own. Icons change right away on the Home Screen, dock, folders, App Library, app switcher and in Settings."
-        : @"No themes installed yet. Install an Anemone or SnowBoard theme from Sileo (Recommended → Solid Glass, for example), then choose it here." forKey:@"footerText"];
+    [g setProperty:[@"Choose one. Only one theme can be used at a time; picking another replaces it. Original Icons are Apple's own. Icons change right away on the Home Screen, dock, folders, App Library, app switcher and in Settings. More themes for Anemone or SnowBoard are in Sileo."
+        stringByAppendingString:OKIOS6Ready() ? @"" : @"\n\niOS 6 downloads its icons (1 MB) from Apple the first time you choose it."] forKey:@"footerText"];
     NSMutableArray *rows = [NSMutableArray arrayWithObject:g];
     NSMutableArray *names = [NSMutableArray arrayWithObject:@""];
-    [names addObjectsFromArray:installed];
+    [names addObjectsFromArray:themes];
     for (NSString *name in names) {
         PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:name.length ? OKThemeDisplayName(name) : @"Original Icons" target:self set:nil get:nil detail:nil cell:PSStaticTextCell edit:nil];
         [s setProperty:@YES forKey:@"enabled"];
@@ -551,6 +625,15 @@ static UIImage *OKRowIcon(UIImage *src, UIColor *fill, NSString *symbol) {
 
 - (void)chooseTheme:(NSString *)name {
     BOOL on = name.length > 0;
+    if ([name isEqual:OK_IOS6_THEME] && !OKIOS6Ready()) {
+        // okctl gets the icons and then changes the theme; the one in use stays until then.
+        _themeBusy = YES;
+        [self save:@{ @"themeNext": name }];
+        [self reloadSpecifiers];
+        return;
+    }
+    _themeBusy = NO;
+    OKWriteSetting(@"themeNext", @"");
     OKWriteSetting(@"themes", on ? @[ name ] : @[]);
     OKWriteSetting(@"themingEnabled", @(on));
     CFPreferencesSetValue(CFSTR("themingEnabled"), (__bridge CFPropertyListRef)@(on), (__bridge CFStringRef)OK_DOMAIN, CFSTR("mobile"), kCFPreferencesAnyHost);
@@ -565,11 +648,93 @@ static UIImage *OKRowIcon(UIImage *src, UIColor *fill, NSString *symbol) {
     }
 }
 
+- (void)themesChanged {
+    BOOL was = _themeBusy;
+    _themeBusy = NO;
+    [self reloadSpecifiers];
+    NSString *why = [NSDictionary dictionaryWithContentsOfFile:OK_IOS6_PATH][@"error"];
+    if (!was || OKIOS6Ready() || !why || self.presentedViewController) return;
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Couldn't Get the iOS 6 Icons" message:why preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+// okctl has the iOS 6 sounds downloaded, and turns the switch off again if that fails.
+- (void)soundsChanged {
+    BOOL failed = _soundsBusy && !OKSoundsReady();
+    _soundsBusy = NO;
+    if (!failed) return;
+    [self save:@{ @"classicSounds": @NO }];   // the switch reads this app's own copy of the value
+    [self reloadSpecifiers];
+    if (self.presentedViewController) return;
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Couldn't Get the iOS 6 Sounds" message:OKSoundsMark()[@"error"] ?: @"Check the internet connection and try again." preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+// The same for the images of the Home Screen and status bar.
+- (void)lookChanged {
+    BOOL failed = _lookBusy && !OKLookReady();
+    _lookBusy = NO;
+    if (!failed) return;
+    [self save:@{ @"classicHome": @NO, @"classicStatusBar": @NO }];
+    [self reloadSpecifiers];
+    if (self.presentedViewController) return;
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Couldn't Get the iOS 6 Images" message:OKLookMark()[@"error"] ?: @"Check the internet connection and try again." preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+// Rebuilds the page with one switch staying where it is: the table only guesses the height
+// of what it hasn't shown yet, and would jump.
+- (void)reloadAround:(NSString *)key {
+    CGFloat (^top)(void) = ^CGFloat {
+        for (PSSpecifier *s in self.specifiers) if ([[s propertyForKey:@"key"] isEqual:key]) {
+            NSIndexPath *ip = [self indexPathForSpecifier:s];
+            if (ip) return [self.table rectForRowAtIndexPath:ip].origin.y - self.table.contentOffset.y;
+        }
+        return NAN;
+    };
+    CGFloat was = top();
+    [self reloadSpecifiers];
+    for (int i = 0; i < 3; i++) {   // again once the rows there have their real heights
+        [self.table layoutIfNeeded];
+        CGFloat off = top() - was;
+        if (isnan(off) || fabs(off) < 1) return;
+        self.table.contentOffset = CGPointMake(self.table.contentOffset.x, self.table.contentOffset.y + off);
+    }
+}
+
+// okctl has the iOS 27 emoji, or couldn't get them. What is open keeps the old ones, so offer a respring.
+- (void)emojiChanged {
+    BOOL was = _emojiBusy, ready = OKEmojiReady();
+    _emojiBusy = NO;
+    if (was && !ready) [self save:@{ @"newEmoji": @NO }];
+    [self reloadAround:@"newEmoji"];
+    if (!was || self.presentedViewController) return;
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:ready ? @"The iOS 27 Emoji Are Here" : @"Couldn't Get the iOS 27 Emoji"
+                                                               message:ready ? @"Apps show them the next time you open them. The Home Screen and notifications need a respring." : OKEmojiMark()[@"error"] ?: @"Check the internet connection and try again."
+                                                        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:ready ? @"Later" : @"OK" style:UIAlertActionStyleCancel handler:nil]];
+    if (ready) [a addAction:[UIAlertAction actionWithTitle:@"Respring" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { OKRespring(); }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
 - (void)tableView:(UITableView *)tv willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)ip {
     if ([PSListController instancesRespondToSelector:_cmd]) [super tableView:tv willDisplayCell:cell forRowAtIndexPath:ip];
     NSString *t = [[self specifierAtIndexPath:ip] propertyForKey:@"okTheme"];
     if (t) OKSetChecked(cell, [t isEqual:OKActiveTheme()]);
-    if ([[self specifierAtIndexPath:ip] propertyForKey:@"okDevice"]) { cell.selectionStyle = UITableViewCellSelectionStyleDefault; cell.userInteractionEnabled = YES; }
+    if ([t isEqual:OK_IOS6_THEME] && [OKReadPrefs()[@"themeNext"] isEqual:t]) {   // on its way
+        UIActivityIndicatorView *spin = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        [spin startAnimating];
+        cell.accessoryView = spin;
+    }
+    NSString *dns = [[self specifierAtIndexPath:ip] propertyForKey:@"okDNS"];
+    if (dns) {
+        OKSetChecked(cell, [dns isEqual:OKDNSProvider(OKReadPrefs()[@"dnsProvider"])[@"id"] ?: @"system"]);
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    }
+    if ([[self specifierAtIndexPath:ip] propertyForKey:@"okDevice"] || [[self specifierAtIndexPath:ip] propertyForKey:@"okShare"]) { cell.selectionStyle = UITableViewCellSelectionStyleDefault; cell.userInteractionEnabled = YES; }
     // Stop At slider: report every move so its value row follows the finger.
     if ([[[self specifierAtIndexPath:ip] propertyForKey:@"key"] isEqual:@"chargeLimit"]) {
         UISlider *sl = OKFindSlider(cell);
@@ -610,7 +775,7 @@ static UIImage *OKRowIcon(UIImage *src, UIColor *fill, NSString *symbol) {
 
 // Hotspot device rows are value cells, which Settings doesn't make tappable.
 - (BOOL)tableView:(UITableView *)tv shouldHighlightRowAtIndexPath:(NSIndexPath *)ip {
-    if ([[self specifierAtIndexPath:ip] propertyForKey:@"okDevice"]) return YES;
+    if ([[self specifierAtIndexPath:ip] propertyForKey:@"okDevice"] || [[self specifierAtIndexPath:ip] propertyForKey:@"okShare"]) return YES;
     if ([PSListController instancesRespondToSelector:_cmd]) return [super tableView:tv shouldHighlightRowAtIndexPath:ip];
     return YES;
 }
@@ -620,6 +785,22 @@ static UIImage *OKRowIcon(UIImage *src, UIColor *fill, NSString *symbol) {
     if (dev) {
         [tv deselectRowAtIndexPath:ip animated:YES];
         [self showDevice:dev from:[tv cellForRowAtIndexPath:ip]];
+        return;
+    }
+    NSString *share = [[self specifierAtIndexPath:ip] propertyForKey:@"okShare"];
+    if (share) {
+        [tv deselectRowAtIndexPath:ip animated:YES];
+        UIView *cell = [tv cellForRowAtIndexPath:ip] ?: self.view;
+        UIActivityViewController *a = [[UIActivityViewController alloc] initWithActivityItems:@[ [NSURL URLWithString:share] ] applicationActivities:nil];
+        a.popoverPresentationController.sourceView = cell;
+        a.popoverPresentationController.sourceRect = cell.bounds;
+        [self presentViewController:a animated:YES completion:nil];
+        return;
+    }
+    NSString *dns = [[self specifierAtIndexPath:ip] propertyForKey:@"okDNS"];
+    if (dns) {
+        [tv deselectRowAtIndexPath:ip animated:YES];
+        if (![dns isEqual:OKReadPrefs()[@"dnsProvider"]]) [self chooseDNS:dns];
         return;
     }
     NSString *t = [[self specifierAtIndexPath:ip] propertyForKey:@"okTheme"];
@@ -644,6 +825,76 @@ static UIImage *OKRowIcon(UIImage *src, UIColor *fill, NSString *symbol) {
               [self valueRow:@"Temperature" value:[NSString stringWithFormat:@"%.1f °C", [b[@"temperature"] doubleValue]]],
               [self valueRow:@"Charge Cycles" value:[b[@"cycles"] description]] ];
 }
+
+#pragma mark Private DNS
+
+- (NSArray *)dnsRows {
+    NSDictionary *p = OKReadPrefs();
+    NSString *chosen = OKDNSProvider(p[@"dnsProvider"]) ? p[@"dnsProvider"] : @"system";
+    BOOL on = ![chosen isEqual:@"system"], custom = [chosen isEqual:@"custom"];
+    PSSpecifier *g = [PSSpecifier groupSpecifierWithName:nil];
+    [g setProperty:@"Works in every app, on Wi-Fi and cellular, through iOS's own encrypted DNS setting. Ads that come from the same address as the content, such as YouTube's, can't be blocked this way. A VPN that brings its own DNS is used instead while it's connected." forKey:@"footerText"];
+    NSMutableArray *rows = [NSMutableArray arrayWithObject:g];
+    for (NSDictionary *d in OKDNSProviders()) {
+        PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:d[@"name"] target:self set:nil get:nil detail:nil cell:PSStaticTextCell edit:nil];
+        [s setProperty:OKDeviceCell.class forKey:@"cellClass"];
+        [s setProperty:@YES forKey:@"enabled"];
+        [s setProperty:d[@"detail"] forKey:@"okSubtitle"];
+        [s setProperty:d[@"id"] forKey:@"okDNS"];
+        [rows addObject:s];
+    }
+    if (custom) {
+        PSSpecifier *cg = [PSSpecifier groupSpecifierWithName:@"Custom Resolver"];
+        [cg setProperty:@"The address your DNS service gives you: https://… (DNS over HTTPS), or a host name (DNS over TLS), as for Android's Private DNS." forKey:@"footerText"];
+        PSSpecifier *f = [PSSpecifier preferenceSpecifierNamed:nil target:self set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:PSEditTextCell edit:nil];
+        [f setProperty:@"dnsCustom" forKey:@"key"];
+        [f setProperty:OK_DOMAIN forKey:@"defaults"];
+        [f setProperty:@"" forKey:@"default"];
+        [f setProperty:@"https://dns.example.com/dns-query" forKey:@"placeholder"];
+        [f setProperty:@YES forKey:@"noAutoCorrect"];
+        if ([f respondsToSelector:@selector(setKeyboardType:autoCaps:autoCorrection:)]) [f setKeyboardType:UIKeyboardTypeURL autoCaps:UITextAutocapitalizationTypeNone autoCorrection:UITextAutocorrectionTypeNo];
+        [rows addObjectsFromArray:@[ cg, f ]];
+    }
+    // What okctl found when it last looked names up.
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:OK_DNS_PATH];
+    if (!on) {
+        if (_dnsBusy || ![d[@"provider"] isEqual:@"system"] || !d[@"error"]) return rows;
+        PSSpecifier *still = [PSSpecifier groupSpecifierWithName:@"Now"];
+        [still setProperty:[NSString stringWithFormat:@"The resolver from before couldn't be removed: %@. You can turn it off in Settings → General → VPN & Device Management → DNS.", d[@"error"]] forKey:@"footerText"];
+        [rows addObject:still];
+        [rows addObject:[self valueRow:@"Status" value:@"Still On"]];
+        return rows;
+    }
+    BOOL fresh = !_dnsBusy && [d[@"provider"] isEqual:chosen];
+    BOOL empty = custom && ![p[@"dnsCustom"] length];
+    NSString *status = empty ? @"Needs an Address" : !fresh ? @"Checking…" : d[@"error"] ? @"Not Set" : [d[@"online"] boolValue] ? @"Working" : @"No Answer";
+    PSSpecifier *sg = [PSSpecifier groupSpecifierWithName:@"Now"];
+    if (!empty && fresh && d[@"error"]) [sg setProperty:[d[@"error"] stringByAppendingString:@"."] forKey:@"footerText"];
+    else if (fresh && !empty && ![d[@"online"] boolValue])
+        [sg setProperty:@"Names can't be looked up now. Either the phone is offline, or this network blocks encrypted DNS. If other devices are online, choose Automatic while you're on this network." forKey:@"footerText"];
+    [rows addObject:sg];
+    [rows addObject:[self valueRow:@"Status" value:status]];
+    if (fresh && !empty && !d[@"error"] && [d[@"online"] boolValue]) [rows addObject:[self valueRow:@"Ads" value:[d[@"adsBlocked"] boolValue] ? @"Blocked" : @"Not Blocked"]];
+    return rows;
+}
+
+- (void)chooseDNS:(NSString *)pid {
+    _dnsBusy = YES;
+    [self save:@{ @"dnsProvider": pid }];
+    [self reloadSpecifiers];
+}
+
+// For what isn't a plain switch or field.
+- (void)save:(NSDictionary *)values {
+    for (NSString *k in values) {
+        OKWriteSetting(k, values[k]);
+        CFPreferencesSetValue((__bridge CFStringRef)k, (__bridge CFPropertyListRef)values[k], (__bridge CFStringRef)OK_DOMAIN, CFSTR("mobile"), kCFPreferencesAnyHost);
+    }
+    CFPreferencesSynchronize((__bridge CFStringRef)OK_DOMAIN, CFSTR("mobile"), kCFPreferencesAnyHost);
+    notify_post(OK_NOTIFY_APPLY);
+}
+
+- (void)dnsCheck { notify_post(OK_NOTIFY_DNS_CHECK); }
 
 #pragma mark Remote Access
 
@@ -685,6 +936,133 @@ static NSString *OKTSStateText(NSString *st) {
         [rows addObject:[self buttonRow:@"Log In…" action:@selector(tsLogin)]];
     }
     return rows;
+}
+
+#pragma mark Web dashboard
+
+static NSString *OKAddress(const char *interface) {
+    struct ifaddrs *all, *i;
+    NSString *ip = nil;
+    if (getifaddrs(&all) != 0) return nil;
+    for (i = all; i && !ip; i = i->ifa_next)
+        if (i->ifa_addr && i->ifa_addr->sa_family == AF_INET && !strcmp(i->ifa_name, interface) && (i->ifa_flags & IFF_UP))
+            ip = @(inet_ntoa(((struct sockaddr_in *)i->ifa_addr)->sin_addr));
+    freeifaddrs(all);
+    return ip;
+}
+
+- (BOOL)dashHasPassword {
+    NSString *p = OKReadPrefs()[@"dashPassword"];
+    return [p isKindOfClass:NSString.class] && p.length;
+}
+
+- (NSArray *)dashRows {
+    NSDictionary *p = OKReadPrefs();
+    if (!OKBool(p, @"dashEnabled")) return @[];
+    NSMutableArray *rows = [NSMutableArray array];
+    void (^address)(NSString *, NSString *) = ^(NSString *host, NSString *where) {
+        NSString *url = [NSString stringWithFormat:@"http://%@:%d", host, OK_DASH_PORT];
+        PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:url target:self set:nil get:nil detail:nil cell:PSStaticTextCell edit:nil];
+        [s setProperty:OKDeviceCell.class forKey:@"cellClass"];
+        [s setProperty:where forKey:@"okSubtitle"];
+        [s setProperty:url forKey:@"okShare"];
+        [rows addObject:s];
+    };
+    if ([self dashHasPassword]) {
+        NSDictionary *t = [NSDictionary dictionaryWithContentsOfFile:OK_TAILSCALE_PATH];
+        if (OKBool(p, @"tailscaleEnabled") && [t[@"state"] isEqual:@"Running"] && [t[@"ip"] length]) address(t[@"ip"], @"Through Tailscale");
+        if (OKBool(p, @"dashLAN")) {
+            NSString *wifi = OKAddress("en0"), *hotspot = OKAddress("bridge100");
+            if (wifi) address(wifi, @"On this Wi-Fi network");
+            if (hotspot) address(hotspot, @"On this iPhone's hotspot");
+        }
+        if (!rows.count) [rows addObject:[self valueRow:@"Address" value:OKBool(p, @"dashLAN") ? @"No Network" : @"Needs Tailscale"]];
+    }
+    [rows addObject:[self buttonRow:[self dashHasPassword] ? @"Change Password…" : @"Set Password…" action:@selector(dashSetPassword)]];
+    return rows;
+}
+
+- (void)dashSetPassword { [self dashAskPassword:NO]; }
+
+- (void)dashAskPassword:(BOOL)turnOn {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Dashboard Password"
+        message:[NSString stringWithFormat:@"At least %d characters. Browsers that are logged in now have to log in again.", OK_DASH_MIN_PASSWORD] preferredStyle:UIAlertControllerStyleAlert];
+    if (turnOn) a.message = [NSString stringWithFormat:@"Choose what to log in with, at least %d characters.", OK_DASH_MIN_PASSWORD];
+    __weak UIAlertController *wa = a;
+    __weak typeof(self) weakSelf = self;
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { [weakSelf reloadSpecifiers]; }]];
+    UIAlertAction *ok = [UIAlertAction actionWithTitle:@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        NSString *hash = OKDashHash(wa.textFields.firstObject.text ?: @"", nil);
+        NSString *is = hash ? OKDashStore(hash) : nil;
+        if (is) [weakSelf save:turnOn ? @{ @"dashPassword": is, @"dashEnabled": @YES } : @{ @"dashPassword": is }];
+        [weakSelf reloadSpecifiers];
+        if (is) return;
+        UIAlertController *no = [UIAlertController alertControllerWithTitle:@"Couldn't Save" message:@"The password wasn't changed." preferredStyle:UIAlertControllerStyleAlert];
+        [no addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [weakSelf presentViewController:no animated:YES completion:nil];
+    }];
+    ok.enabled = NO;
+    [a addAction:ok];
+    a.preferredAction = ok;
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f) {
+        f.secureTextEntry = YES;
+        f.textContentType = UITextContentTypeNewPassword;
+        f.placeholder = @"Password";
+        [f addAction:[UIAction actionWithHandler:^(UIAction *x) { ok.enabled = [((UITextField *)x.sender).text length] >= OK_DASH_MIN_PASSWORD; }] forControlEvents:UIControlEventEditingChanged];
+    }];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+#pragma mark Hotspot devices
+
+// Personal Hotspot: every device Device Controls has seen, each with its own page.
+- (NSArray *)controlledRows {
+    _hsShown = nil;
+    if (!OKBool(OKReadPrefs(), @"hotspotDevices")) return @[];
+    NSMutableArray *rows = [NSMutableArray array], *shown = [NSMutableArray array];
+    BOOL on = [[NSDictionary dictionaryWithContentsOfFile:OK_HSUSAGE_PATH][@"on"] boolValue];
+    PSSpecifier *g = [PSSpecifier groupSpecifierWithName:@"Devices"];
+    [rows addObject:g];
+    for (NSString *mac in OKDeviceMacs()) {
+        NSDictionary *d = OKDeviceSummary(mac);
+        PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:d[@"name"] target:self set:nil get:nil detail:OKDeviceController.class cell:PSLinkCell edit:nil];
+        [s setProperty:OKDeviceCell.class forKey:@"cellClass"];
+        [s setProperty:d[@"line"] forKey:@"okSubtitle"];
+        [s setProperty:mac forKey:@"okMac"];
+        [s setProperty:OKRowIcon(nil, [d[@"here"] boolValue] ? UIColor.systemBlueColor : UIColor.systemGrayColor, d[@"symbol"]) forKey:@"iconImage"];
+        s.identifier = mac;
+        [rows addObject:s];
+        [shown addObject:@[ mac, d[@"name"], d[@"here"], d[@"symbol"] ]];
+    }
+    [g setProperty:!on ? @"Personal Hotspot is off." : !shown.count ? @"No devices connected." : @"Tap a device for its data use and limits. A device that just left stays listed as connected for up to 20 minutes." forKey:@"footerText"];
+    _hsShown = @[ @(on), shown ];
+    return rows;
+}
+
+- (void)controlledChanged {
+    if (self.navigationController.topViewController != self || !_hsShown) return;
+    NSArray *before = _hsShown;
+    NSArray *rows = [self controlledRows];
+    if (![_hsShown isEqual:before]) { [self reloadSpecifiers]; return; }
+    NSMutableDictionary *lines = [NSMutableDictionary dictionary];
+    for (PSSpecifier *s in rows) if ([s propertyForKey:@"okMac"]) lines[[s propertyForKey:@"okMac"]] = [s propertyForKey:@"okSubtitle"];
+    for (PSSpecifier *s in [_specifiers copy]) {
+        NSString *line = lines[[s propertyForKey:@"okMac"] ?: @""];
+        if (!line || [line isEqual:[s propertyForKey:@"okSubtitle"]]) continue;
+        [s setProperty:line forKey:@"okSubtitle"];
+        // In place: reloading a row would take it from under the finger.
+        NSIndexPath *ip = [self indexPathForSpecifier:s];
+        UITableViewCell *c = ip ? [OKTable(self) cellForRowAtIndexPath:ip] : nil;
+        c.detailTextLabel.text = line;
+        [c setNeedsLayout];
+    }
+}
+
+- (void)controlledStart {
+    if (![self.section.plist isEqual:@"Hotspot"] || _hsWatch) return;
+    __weak typeof(self) weakSelf = self;
+    notify_register_dispatch(OK_NOTIFY_HSUSAGE, &_hsToken, dispatch_get_main_queue(), ^(int t) { [weakSelf controlledChanged]; });
+    _hsWatch = OKWatchHotspot();
 }
 
 // The devices on this iPhone's hotspot, with the address to use from the tailnet.
@@ -834,17 +1212,43 @@ static NSString *OKTSStateText(NSString *st) {
 }
 - (void)previewTV { notify_post("com.okasi.okasikit/preview-tv"); }
 - (void)previewPopOut { notify_post("com.okasi.okasikit/preview-popout"); }
+- (void)previewVolume { notify_post("com.okasi.okasikit/preview-volume"); }
+- (void)previewRinger { notify_post("com.okasi.okasikit/preview-ringer"); }
+- (void)previewLowBattery { notify_post("com.okasi.okasikit/preview-lowbattery"); }
 - (void)getSolidGlass { [self openSileo:@"sileo://source/https://ivintagelover.github.io/repo/"]; }
 - (void)getSFSymbols { [self openSileo:@"sileo://source/https://poomsmart.github.io/repo/"]; }
+
+// What is in effect. cfprefsd has a copy of the settings, which PSListController would show,
+// but nothing of ours reads that one, and the two can differ.
+- (id)readPreferenceValue:(PSSpecifier *)specifier {
+    NSString *key = [specifier propertyForKey:@"key"];
+    id value = key && [[specifier propertyForKey:@"defaults"] isEqual:OK_DOMAIN] ? OKReadPrefs()[key] : nil;
+    return value ?: [super readPreferenceValue:specifier];
+}
 
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
     NSString *key = [specifier propertyForKey:@"key"];
     // While the finger is on the Stop At slider, only show the value; it's
     // saved once, on release (okLimitReleased:).
     if ([key isEqual:@"chargeLimit"] && _limitSlider.isTracking) { [self okShowLimit:OKLimitStep([value floatValue])]; return; }
+    if ([key isEqual:@"dashEnabled"] && [value boolValue] && ![self dashHasPassword]) { [self dashAskPassword:YES]; return; }   // on once there is one
+    if ([key isEqual:@"containersEnabled"] && ![value boolValue] && !_unlocking && [self anyLocked]) {   // it would open them
+        OKAuthenticate(@"Turn off Containers, and the locks with them", ^(BOOL ok) {
+            self->_unlocking = YES;
+            if (ok) [self setPreferenceValue:value specifier:specifier];
+            self->_unlocking = NO;
+            [self reloadSpecifiers];
+        });
+        return;
+    }
+    if ([key isEqual:@"classicSounds"]) _soundsBusy = [value boolValue] && !OKSoundsReady();
+    if ([key isEqual:@"classicHome"] || [key isEqual:@"classicStatusBar"]) _lookBusy = [value boolValue] && !OKLookReady();
+    if ([key isEqual:@"newEmoji"]) _emojiBusy = [value boolValue] && !OKEmojiReady();
     [super setPreferenceValue:value specifier:specifier];
-    if ([key isEqual:@"tailscaleEnabled"]) [self reloadSpecifiers];
-    if ([key isEqual:@"perfEnabled"] || [key isEqual:@"chargeLimitEnabled"] || [key isEqual:@"bannerTint"] || [key isEqual:@"themingEnabled"]) [self reloadSpecifiers];
+    if ([key isEqual:@"newEmoji"]) [self reloadAround:key];
+    if ([@[ @"tailscaleEnabled", @"dashEnabled", @"dashLAN", @"hotspotDevices" ] containsObject:key]) [self reloadSpecifiers];
+    if ([key isEqual:@"dnsCustom"]) { _dnsBusy = YES; [self dnsCheck]; [self reloadSpecifiers]; }   // the check also answers when nothing changed
+    if ([key isEqual:@"perfEnabled"] || [key isEqual:@"chargeLimitEnabled"] || [key isEqual:@"bannerTint"] || [key isEqual:@"classicPopups"] || [key isEqual:@"themingEnabled"]) [self reloadSpecifiers];
     if ([key isEqual:@"chargeLimit"]) {
         // Sliders report every step while dragging: keep whole numbers and
         // update only the "Stop At" row. Reloading the page here would swap
@@ -886,6 +1290,9 @@ static NSString *OKTSStateText(NSString *st) {
     [super viewWillAppear:animated];
     [self refreshHeader];
     if (self.section && !_specifiers.count) [self reloadSpecifiers];
+    [self dnsStart];
+    if ([self.section.plist isEqual:@"Hotspot"] && _hsShown) [self reloadSpecifiers];   // back from a device's page
+    [self controlledStart];
     if ([self.section.plist isEqual:@"RemoteAccess"] && !_tsToken) {
         // Coming back from Safari after logging in, or approving the route: follow okctl's updates.
         __weak typeof(self) weakSelf = self;
@@ -896,10 +1303,48 @@ static NSString *OKTSStateText(NSString *st) {
     }
 }
 
+// A lookup without an answer can take half a minute; the page then updates itself.
+- (void)dnsStart {
+    if ([self.section.plist isEqual:@"Themes"] && !_themeToken) {
+        __weak typeof(self) weakSelf = self;
+        notify_register_dispatch(OK_NOTIFY_THEMES, &_themeToken, dispatch_get_main_queue(), ^(int t) { [weakSelf themesChanged]; });
+        [self reloadSpecifiers];   // it may have come while this page was away
+    }
+    if ([self.section.plist isEqual:@"Animations"] && !_soundsToken) {
+        __weak typeof(self) weakSelf = self;
+        notify_register_dispatch(OK_NOTIFY_SOUNDS, &_soundsToken, dispatch_get_main_queue(), ^(int t) { [weakSelf soundsChanged]; });
+        notify_register_dispatch(OK_NOTIFY_LOOK, &_lookToken, dispatch_get_main_queue(), ^(int t) { [weakSelf lookChanged]; });
+        _emojiBusy = OKBool(OKReadPrefs(), @"newEmoji") && !OKEmojiReady();   // turned on earlier, and still on their way
+        notify_register_dispatch(OK_NOTIFY_EMOJI, &_emojiToken, dispatch_get_main_queue(), ^(int t) { [weakSelf emojiChanged]; });
+    }
+    if (![self.section.plist isEqual:@"DNS"] || _dnsToken) return;
+    __weak typeof(self) weakSelf = self;
+    notify_register_dispatch(OK_NOTIFY_DNS_CHANGED, &_dnsToken, dispatch_get_main_queue(), ^(int t) { [weakSelf dnsChanged]; });
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(dnsCheck) name:UIApplicationWillEnterForegroundNotification object:nil];
+    if (![OKReadPrefs()[@"dnsProvider"] isEqual:@"system"]) [self dnsCheck];
+}
+- (void)dnsChanged {
+    _dnsBusy = NO;
+    if (OKTyping(self.view)) return;   // it reloads once the address is entered
+    [self reloadSpecifiers];
+}
+
 - (void)tsRefresh { notify_post(OK_NOTIFY_TS_REFRESH); }
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
+    if (_hsWatch) {
+        notify_cancel(_hsToken);
+        dispatch_source_cancel(_hsWatch);
+        _hsWatch = nil;
+    }
+    if (_themeToken) { notify_cancel(_themeToken); _themeToken = 0; }
+    if (_soundsToken) { notify_cancel(_soundsToken); _soundsToken = 0; notify_cancel(_emojiToken); notify_cancel(_lookToken); }
+    if (_dnsToken) {
+        notify_cancel(_dnsToken);
+        _dnsToken = 0;
+        [[NSNotificationCenter defaultCenter] removeObserver:self name:UIApplicationWillEnterForegroundNotification object:nil];
+    }
     if (_tsToken) {
         notify_cancel(_tsToken);
         _tsToken = 0;

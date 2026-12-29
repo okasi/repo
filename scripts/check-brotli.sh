@@ -28,4 +28,5 @@ for src in text repeat binary random zeros empty one big; do
     brotli -q 5 -w 10 -c "$T/$src" > "$T/$src.w10.br"
 done
 brotli -q 5 --large_window=28 -c "$T/text-for-large" > "$T/text.large.br"
-"$T/check" "$T"/*.br
+# Each file on its own, four at a time: one after another they take minutes.
+printf '%s\0' "$T"/*.br | xargs -0 -n 1 -P 4 "$T/check"

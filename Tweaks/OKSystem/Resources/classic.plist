@@ -1,0 +1,652 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>ar</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>تم شحن %@</string>
+		<key>dismiss</key>
+		<string>استبعاد</string>
+		<key>headphones</key>
+		<string>سماعات الرأس</string>
+		<key>headset</key>
+		<string>سماعة الرأس</string>
+		<key>left</key>
+		<string>%@ متبقي من البطارية</string>
+		<key>ringer</key>
+		<string>الجرس</string>
+		<key>title</key>
+		<string>شحن البطارية منخفض</string>
+	</dict>
+	<key>ca</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>%@ carregat</string>
+		<key>dismiss</key>
+		<string>Descartar</string>
+		<key>headphones</key>
+		<string>auriculars</string>
+		<key>headset</key>
+		<string>auriculars amb micro</string>
+		<key>left</key>
+		<string>Queda un %@ de bateria</string>
+		<key>ringer</key>
+		<string>timbre</string>
+		<key>title</key>
+		<string>Bateria baixa</string>
+	</dict>
+	<key>cs</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>%@ nabito</string>
+		<key>dismiss</key>
+		<string>Zavřít</string>
+		<key>headphones</key>
+		<string>sluchátka</string>
+		<key>headset</key>
+		<string>souprava</string>
+		<key>left</key>
+		<string>Zbývá %@ baterie</string>
+		<key>ringer</key>
+		<string>zvonění</string>
+		<key>title</key>
+		<string>Slabá baterie</string>
+	</dict>
+	<key>da</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>%@ Opladt</string>
+		<key>dismiss</key>
+		<string>OK</string>
+		<key>headphones</key>
+		<string>hovedtelefoner</string>
+		<key>headset</key>
+		<string>hovedsæt</string>
+		<key>left</key>
+		<string>%@ batteritid tilbage</string>
+		<key>ringer</key>
+		<string>ringesignal</string>
+		<key>title</key>
+		<string>Lavt batteriniveau</string>
+	</dict>
+	<key>de</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>Bluetooth</string>
+		<key>charged</key>
+		<string>%@ geladen</string>
+		<key>dismiss</key>
+		<string>OK</string>
+		<key>headphones</key>
+		<string>Kopfhörer</string>
+		<key>headset</key>
+		<string>Kopfhörer</string>
+		<key>left</key>
+		<string>%@ Batterieladezustand</string>
+		<key>ringer</key>
+		<string>Klingelton</string>
+		<key>title</key>
+		<string>Batterie fast leer</string>
+	</dict>
+	<key>el</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>%@ φορτισμένη</string>
+		<key>dismiss</key>
+		<string>Απόρριψη</string>
+		<key>headphones</key>
+		<string>ακουστικά</string>
+		<key>headset</key>
+		<string>σετ κεφαλής</string>
+		<key>left</key>
+		<string>Απομένει %@ μπαταρίας.</string>
+		<key>ringer</key>
+		<string>ήχος</string>
+		<key>title</key>
+		<string>Χαμηλή μπαταρία</string>
+	</dict>
+	<key>en</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>%@ Charged</string>
+		<key>dismiss</key>
+		<string>Dismiss</string>
+		<key>headphones</key>
+		<string>headphones</string>
+		<key>headset</key>
+		<string>headset</string>
+		<key>left</key>
+		<string>%@ of battery remaining</string>
+		<key>ringer</key>
+		<string>ringer</string>
+		<key>title</key>
+		<string>Low Battery</string>
+	</dict>
+	<key>en-GB</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>%@ Charged</string>
+		<key>dismiss</key>
+		<string>Dismiss</string>
+		<key>headphones</key>
+		<string>headphones</string>
+		<key>headset</key>
+		<string>headset</string>
+		<key>left</key>
+		<string>%@ of battery remaining</string>
+		<key>ringer</key>
+		<string>ringer</string>
+		<key>title</key>
+		<string>Low Battery</string>
+	</dict>
+	<key>es</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>%@ de carga</string>
+		<key>dismiss</key>
+		<string>OK</string>
+		<key>headphones</key>
+		<string>auriculares</string>
+		<key>headset</key>
+		<string>microauricular</string>
+		<key>left</key>
+		<string>Batería restante: %@</string>
+		<key>ringer</key>
+		<string>timbre</string>
+		<key>title</key>
+		<string>La batería se está agotando</string>
+	</dict>
+	<key>fi</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>Bluetooth</string>
+		<key>charged</key>
+		<string>%@ ladattu</string>
+		<key>dismiss</key>
+		<string>OK</string>
+		<key>headphones</key>
+		<string>kuulokkeet</string>
+		<key>headset</key>
+		<string>kuulokemikrofoni</string>
+		<key>left</key>
+		<string>Akun varausta jäljellä %@</string>
+		<key>ringer</key>
+		<string>soittovoimakkuus</string>
+		<key>title</key>
+		<string>Akku vähissä</string>
+	</dict>
+	<key>fr</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>Batterie rechargée à %@</string>
+		<key>dismiss</key>
+		<string>OK</string>
+		<key>headphones</key>
+		<string>écouteurs</string>
+		<key>headset</key>
+		<string>Écouteurs</string>
+		<key>left</key>
+		<string>Charge restante : %@</string>
+		<key>ringer</key>
+		<string>sonnerie</string>
+		<key>title</key>
+		<string>Batterie faible</string>
+	</dict>
+	<key>he</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>מצב טעינה: %@</string>
+		<key>dismiss</key>
+		<string>אישור</string>
+		<key>headphones</key>
+		<string>אזניות</string>
+		<key>headset</key>
+		<string>דיבורית</string>
+		<key>left</key>
+		<string>נותרו %@ מהסוללה</string>
+		<key>ringer</key>
+		<string>צלצלן</string>
+		<key>title</key>
+		<string>הסוללה חלשה</string>
+	</dict>
+	<key>hr</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>Bluetooth</string>
+		<key>charged</key>
+		<string>%@ napunjeno</string>
+		<key>dismiss</key>
+		<string>Odbaci</string>
+		<key>headphones</key>
+		<string>slušalice</string>
+		<key>headset</key>
+		<string>slušalice</string>
+		<key>left</key>
+		<string>Preostalo %@ baterije</string>
+		<key>ringer</key>
+		<string>zvono</string>
+		<key>title</key>
+		<string>Prazna baterija</string>
+	</dict>
+	<key>hu</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>%@ feltöltve</string>
+		<key>dismiss</key>
+		<string>Bezárás</string>
+		<key>headphones</key>
+		<string>fejhallgató</string>
+		<key>headset</key>
+		<string>fejkészlet</string>
+		<key>left</key>
+		<string>%@ akkumulátortöltöttség</string>
+		<key>ringer</key>
+		<string>csengő</string>
+		<key>title</key>
+		<string>Gyenge akkumulátor</string>
+	</dict>
+	<key>id</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>%@ Terisi</string>
+		<key>dismiss</key>
+		<string>Tutup</string>
+		<key>headphones</key>
+		<string>headphone</string>
+		<key>headset</key>
+		<string>headset</string>
+		<key>left</key>
+		<string>baterai tersisa %@</string>
+		<key>ringer</key>
+		<string>dering</string>
+		<key>title</key>
+		<string>Baterai Lemah</string>
+	</dict>
+	<key>it</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>Bluetooth</string>
+		<key>charged</key>
+		<string>%@ carica</string>
+		<key>dismiss</key>
+		<string>Chiudi</string>
+		<key>headphones</key>
+		<string>Cuffie</string>
+		<key>headset</key>
+		<string>cuffie auricolari</string>
+		<key>left</key>
+		<string>%@ di batteria rimanente</string>
+		<key>ringer</key>
+		<string>suoneria</string>
+		<key>title</key>
+		<string>Batteria scarica</string>
+	</dict>
+	<key>ja</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>Bluetooth</string>
+		<key>charged</key>
+		<string>%@充電済み</string>
+		<key>dismiss</key>
+		<string>了解</string>
+		<key>headphones</key>
+		<string>ヘッドフォン</string>
+		<key>headset</key>
+		<string>ヘッドセット</string>
+		<key>left</key>
+		<string>バッテリー残量はあと%@です。</string>
+		<key>ringer</key>
+		<string>音量</string>
+		<key>title</key>
+		<string>バッテリー残量が少なくなっています</string>
+	</dict>
+	<key>ko</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>%@ 충전됨</string>
+		<key>dismiss</key>
+		<string>확인</string>
+		<key>headphones</key>
+		<string>헤드폰</string>
+		<key>headset</key>
+		<string>헤드셋</string>
+		<key>left</key>
+		<string>%@의 배터리 전원이 남아있음</string>
+		<key>ringer</key>
+		<string>벨소리 크기</string>
+		<key>title</key>
+		<string>배터리 전원 부족</string>
+	</dict>
+	<key>ms</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>%@ Dicas</string>
+		<key>dismiss</key>
+		<string>Tolak</string>
+		<key>headphones</key>
+		<string>fon kepala</string>
+		<key>headset</key>
+		<string>headset</string>
+		<key>left</key>
+		<string>%@ bateri tertinggal</string>
+		<key>ringer</key>
+		<string>dering</string>
+		<key>title</key>
+		<string>Bateri Lemah</string>
+	</dict>
+	<key>nb</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>%@ ladet</string>
+		<key>dismiss</key>
+		<string>OK</string>
+		<key>headphones</key>
+		<string>hodetelefoner</string>
+		<key>headset</key>
+		<string>hodetelefon</string>
+		<key>left</key>
+		<string>Batteri: %@</string>
+		<key>ringer</key>
+		<string>ringelyd</string>
+		<key>title</key>
+		<string>Lavt batterinivå</string>
+	</dict>
+	<key>nl</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>%@ opgeladen</string>
+		<key>dismiss</key>
+		<string>Sluit</string>
+		<key>headphones</key>
+		<string>koptelefoon</string>
+		<key>headset</key>
+		<string>headset</string>
+		<key>left</key>
+		<string>%@ batterijlading over</string>
+		<key>ringer</key>
+		<string>belsignaal</string>
+		<key>title</key>
+		<string>Batterij bijna leeg</string>
+	</dict>
+	<key>pl</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>naładowana w %@</string>
+		<key>dismiss</key>
+		<string>OK</string>
+		<key>headphones</key>
+		<string>słuchawki</string>
+		<key>headset</key>
+		<string>zestaw słuchawkowy</string>
+		<key>left</key>
+		<string>Poziom naładowania wynosi %@.</string>
+		<key>ringer</key>
+		<string>dzwonek</string>
+		<key>title</key>
+		<string>Niski poziom baterii</string>
+	</dict>
+	<key>pt</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>%@ Carregado</string>
+		<key>dismiss</key>
+		<string>Descartar</string>
+		<key>headphones</key>
+		<string>fones de ouvido</string>
+		<key>headset</key>
+		<string>headset</string>
+		<key>left</key>
+		<string>Resta %@ da carga da bateria</string>
+		<key>ringer</key>
+		<string>toque</string>
+		<key>title</key>
+		<string>Bateria Fraca</string>
+	</dict>
+	<key>pt-PT</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>Bluetooth</string>
+		<key>charged</key>
+		<string>Nível da bateria: %@</string>
+		<key>dismiss</key>
+		<string>OK</string>
+		<key>headphones</key>
+		<string>auscultadores</string>
+		<key>headset</key>
+		<string>auricular</string>
+		<key>left</key>
+		<string>Atenção: bateria a %@</string>
+		<key>ringer</key>
+		<string>toque</string>
+		<key>title</key>
+		<string>Bateria fraca</string>
+	</dict>
+	<key>ro</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>Bluetooth</string>
+		<key>charged</key>
+		<string>Încărcat: %@</string>
+		<key>dismiss</key>
+		<string>Închideți</string>
+		<key>headphones</key>
+		<string>căști</string>
+		<key>headset</key>
+		<string>căști cu microfon</string>
+		<key>left</key>
+		<string>%@ din capacitate</string>
+		<key>ringer</key>
+		<string>sonerie</string>
+		<key>title</key>
+		<string>Baterie slabă</string>
+	</dict>
+	<key>ru</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>Bluetooth</string>
+		<key>charged</key>
+		<string>Заряд: %@</string>
+		<key>dismiss</key>
+		<string>Закрыть</string>
+		<key>headphones</key>
+		<string>наушники</string>
+		<key>headset</key>
+		<string>наушники</string>
+		<key>left</key>
+		<string>Батарея заряжена на %@</string>
+		<key>ringer</key>
+		<string>звонок</string>
+		<key>title</key>
+		<string>Батарея разряжена</string>
+	</dict>
+	<key>sk</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>Nabitá na %@</string>
+		<key>dismiss</key>
+		<string>Zrušiť</string>
+		<key>headphones</key>
+		<string>slúchadlá</string>
+		<key>headset</key>
+		<string>headset</string>
+		<key>left</key>
+		<string>Zostáva %@ batérie</string>
+		<key>ringer</key>
+		<string>hlasitosť</string>
+		<key>title</key>
+		<string>Slabá batéria</string>
+	</dict>
+	<key>sv</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>%@ laddat</string>
+		<key>dismiss</key>
+		<string>Avfärda</string>
+		<key>headphones</key>
+		<string>hörlurar</string>
+		<key>headset</key>
+		<string>headset</string>
+		<key>left</key>
+		<string>%@ av batteriet återstår</string>
+		<key>ringer</key>
+		<string>ringsignal</string>
+		<key>title</key>
+		<string>Låg batterinivå</string>
+	</dict>
+	<key>th</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>บลูทูธ</string>
+		<key>charged</key>
+		<string>ชาร์จอยู่ %@</string>
+		<key>dismiss</key>
+		<string>บอกเลิก</string>
+		<key>headphones</key>
+		<string>หูฟัง</string>
+		<key>headset</key>
+		<string>หูฟัง</string>
+		<key>left</key>
+		<string>แบตเตอรี่เหลือ %@</string>
+		<key>ringer</key>
+		<string>เสียงกริ่ง</string>
+		<key>title</key>
+		<string>แบตเตอรี่ต่ำ</string>
+	</dict>
+	<key>tr</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>%@ Dolu</string>
+		<key>dismiss</key>
+		<string>Kapat</string>
+		<key>headphones</key>
+		<string>kulaklıklar</string>
+		<key>headset</key>
+		<string>kulaklık</string>
+		<key>left</key>
+		<string>%@ pil gücü kaldı</string>
+		<key>ringer</key>
+		<string>zil tonu</string>
+		<key>title</key>
+		<string>Pil Azaldı</string>
+	</dict>
+	<key>uk</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>Заряджено %@</string>
+		<key>dismiss</key>
+		<string>Гаразд</string>
+		<key>headphones</key>
+		<string>навушники</string>
+		<key>headset</key>
+		<string>мікротелефон</string>
+		<key>left</key>
+		<string>Залишилось %@ заряду</string>
+		<key>ringer</key>
+		<string>дзвінок</string>
+		<key>title</key>
+		<string>Низький рівень заряду</string>
+	</dict>
+	<key>vi</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>bluetooth</string>
+		<key>charged</key>
+		<string>Đã sạc %@</string>
+		<key>dismiss</key>
+		<string>Bỏ</string>
+		<key>headphones</key>
+		<string>tai nghe</string>
+		<key>headset</key>
+		<string>tai nghe</string>
+		<key>left</key>
+		<string>còn lại %@ pin</string>
+		<key>ringer</key>
+		<string>bộ chuông</string>
+		<key>title</key>
+		<string>Pin Yếu</string>
+	</dict>
+	<key>zh-Hans</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>蓝牙</string>
+		<key>charged</key>
+		<string>已充电 %@</string>
+		<key>dismiss</key>
+		<string>关闭</string>
+		<key>headphones</key>
+		<string>耳机</string>
+		<key>headset</key>
+		<string>耳麦</string>
+		<key>left</key>
+		<string>还剩 %@ 电池电量</string>
+		<key>ringer</key>
+		<string>铃声</string>
+		<key>title</key>
+		<string>低电池电量</string>
+	</dict>
+	<key>zh-Hant</key>
+	<dict>
+		<key>bluetooth</key>
+		<string>Bluetooth</string>
+		<key>charged</key>
+		<string>已充電 %@</string>
+		<key>dismiss</key>
+		<string>關閉</string>
+		<key>headphones</key>
+		<string>耳機</string>
+		<key>headset</key>
+		<string>耳麥</string>
+		<key>left</key>
+		<string>剩餘 %@ 電力</string>
+		<key>ringer</key>
+		<string>鈴聲</string>
+		<key>title</key>
+		<string>電力不足</string>
+	</dict>
+</dict>
+</plist>

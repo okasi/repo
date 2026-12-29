@@ -12,6 +12,7 @@
 #include <ctype.h>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <stdatomic.h>
 
 #pragma mark - Constants
 
@@ -344,9 +345,34 @@ CLASS(UIUpdateActionPhase) @property NSInteger order; @end
 CLASS(UIUpdateInfo) @property NSTimeInterval modelTime, completionDeadlineTime, estimatedPresentationTime; @property BOOL immediatePresentationExpected, performingLowLatencyPhases, lowLatencyEventDispatchConfirmed; @end @implementation OK_UIUpdateInfo @end
 CLASS(UIUpdateLink) @property (nonatomic, getter=isEnabled) BOOL enabled; @property (nonatomic) BOOL requiresContinuousUpdates; @property BOOL wantsLowLatencyEventDispatch, wantsImmediatePresentation; @property CAFrameRateRange preferredFrameRateRange; @property (strong) OK_UIUpdateInfo *currentUpdateInfo; @end
 @interface OKLinkTarget : NSObject @property (weak) OK_UIUpdateLink *link; @end
-@interface OK_UIUpdateLink () - (void)tick:(CADisplayLink *)l; @end
+@interface OK_UIUpdateLink () - (void)tick:(CADisplayLink *)l; - (void)wake; @end
 @implementation OKLinkTarget - (void)tick:(CADisplayLink *)l { if (_link) [_link tick:l]; else [l invalidate]; } @end
-@implementation OK_UIUpdateLink { NSMutableArray *_actions; CADisplayLink *_display; }
+// Whether the screen changes: Core Animation asks every changed layer for its copy when it commits. Watched from the
+// first link on that isn't continuous.
+static NSHashTable *restingLinks;   // main thread
+static _Atomic(unsigned) layerCommits;
+static void *(*origCopyLayer)(id, SEL, void *, unsigned, void *);
+static void *copyLayer(id me, SEL s, void *t, unsigned f, void *c) {
+    atomic_fetch_add_explicit(&layerCommits, 1, memory_order_relaxed);
+    if (pthread_main_np() && restingLinks.count) {
+        NSArray *l = restingLinks.allObjects; [restingLinks removeAllObjects];
+        for (OK_UIUpdateLink *x in l) [x wake];
+    }
+    return origCopyLayer(me, s, t, f, c);
+}
+static BOOL watchCommits(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Method m = class_getInstanceMethod(CALayer.class, sel_registerName("_copyRenderLayer:layerFlags:commitFlags:"));
+        char a[3][8] = {{0}}; if (!m || method_getNumberOfArguments(m) != 5) return;
+        for (int i = 0; i < 3; i++) method_getArgumentType(m, i + 2, a[i], sizeof a[i] - 1);
+        if (a[0][0] != '^' || a[1][0] != 'I' || a[2][0] != '^') return;
+        restingLinks = [NSHashTable weakObjectsHashTable];
+        origCopyLayer = (void *)method_getImplementation(m); method_setImplementation(m, (IMP)copyLayer);
+    });
+    return origCopyLayer != NULL;
+}
+@implementation OK_UIUpdateLink { NSMutableArray *_actions; CADisplayLink *_display; unsigned _commits; int _still; }
 + (instancetype)updateLinkForView:(UIView *)v { return [self new]; }
 + (instancetype)updateLinkForWindowScene:(id)s { return [self new]; }
 + (instancetype)updateLinkForView:(UIView *)v actionHandler:(id)h { OK_UIUpdateLink *l = [self new]; [l addActionWithHandler:h]; return l; }
@@ -354,19 +380,26 @@ CLASS(UIUpdateLink) @property (nonatomic, getter=isEnabled) BOOL enabled; @prope
 + (instancetype)updateLinkForView:(UIView *)v actionTarget:(id)t selector:(SEL)a { OK_UIUpdateLink *l = [self new]; [l addActionWithTarget:t selector:a]; return l; }
 - (instancetype)init { if ((self = [super init])) { _actions = [NSMutableArray new]; _requiresContinuousUpdates = NO; } return self; }
 - (void)dealloc { [_display invalidate]; }
+- (void)wake { _still = 0; _display.paused = NO; }
 - (void)addActionWithHandler:(void (^)(id, id))h { [self addActionToPhase:[OK_UIUpdateActionPhase beforeCADisplayLinkDispatch] handler:h]; }
 - (void)addActionToPhase:(OK_UIUpdateActionPhase *)p handler:(void (^)(id, id))h { [_actions addObject:@[@(p.order), [h copy]]]; [_actions sortUsingComparator:^(NSArray *a, NSArray *b) { return [a[0] compare:b[0]]; }]; }
 - (void)addActionWithTarget:(id)t selector:(SEL)a { [self addActionToPhase:[OK_UIUpdateActionPhase beforeCADisplayLinkDispatch] target:t selector:a]; }
 - (void)addActionToPhase:(id)p target:(id)t selector:(SEL)a { __weak id w = t; [self addActionToPhase:p handler:^(id l, id i) { id g = w; if (g) ((void (*)(id, SEL, id, id))objc_msgSend)(g, a, l, i); }]; }
 - (void)setEnabled:(BOOL)on { _enabled = on; [self update]; }
 - (void)setRequiresContinuousUpdates:(BOOL)on { _requiresContinuousUpdates = on; [self update]; }
-- (void)update {   // without continuous updates it only runs along with others' changes; here, always while enabled
+// Without continuous updates it only runs along with others' changes. Here it rests after half a second without any,
+// and the next one wakes it.
+- (void)update {
+    [self wake];
     if (_enabled && !_display) { OKLinkTarget *t = [OKLinkTarget new]; t.link = self; _display = [CADisplayLink displayLinkWithTarget:t selector:@selector(tick:)]; [_display addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes]; }
     else if (!_enabled) { [_display invalidate]; _display = nil; }
 }
 - (void)tick:(CADisplayLink *)l {
     OK_UIUpdateInfo *i = [OK_UIUpdateInfo new]; i.modelTime = l.timestamp; i.completionDeadlineTime = i.estimatedPresentationTime = l.targetTimestamp; _currentUpdateInfo = i;
     for (NSArray *a in [_actions copy]) ((void (^)(id, id))a[1])(self, i);
+    if (_requiresContinuousUpdates || !watchCommits()) return;
+    unsigned now = atomic_load_explicit(&layerCommits, memory_order_relaxed);
+    if (now != _commits) { _commits = now; _still = 0; } else if (++_still >= 30 && NSThread.isMainThread) { _display.paused = YES; [restingLinks addObject:self]; }
 }
 @end
 
@@ -509,6 +542,31 @@ static void addTextRedraw(void) {
     }
 }
 
+// A list keeps rows it doesn't need, hidden, for the next one. iOS 16's SwiftUI goes on drawing whatever moves in them:
+// Copilot's "Thinking" took a quarter of a core for as long as the chat was open. So the timer waits until the row is used.
+static const char kWaiting;
+extern void *loadWeak(void *slot) __asm("_objc_loadWeakRetained");
+static BOOL putAside(UIView *v) { for (; v; v = v.superview) if (([v isKindOfClass:UICollectionReusableView.class] || [v isKindOfClass:UITableViewCell.class]) && ((BOOL (*)(id, SEL))objc_msgSend)(v, sel_registerName("_isHiddenForReuse"))) return YES; return NO; }
+static void wakeRow(UIView *v) {
+    CADisplayLink *l = objc_getAssociatedObject(v, &kWaiting);
+    if (l) { objc_setAssociatedObject(v, &kWaiting, nil, OBJC_ASSOCIATION_RETAIN); l.paused = NO; }
+    for (UIView *k in v.subviews) wakeRow(k);
+}
+static void addRowRest(void) {
+    Class c = NSClassFromString(@"SwiftUI.DisplayLink"); SEL t = sel_registerName("displayLinkTimer:"), h = sel_registerName("_setHiddenForReuse:");
+    Ivar host = c ? class_getInstanceVariable(c, "host") : NULL, link = c ? class_getInstanceVariable(c, "link") : NULL;
+    Method m = c ? class_getInstanceMethod(c, t) : NULL, n = class_getInstanceMethod(UIView.class, h);
+    if (!m || !n || !class_getInstanceMethod(UIView.class, sel_registerName("_isHiddenForReuse")) || !host || !link || ivar_getOffset(host) != 8 || ivar_getOffset(link) != 24) return;   // host: a weak reference
+    void (*tick)(id, SEL, id) = (void *)method_getImplementation(m); void (*hide)(id, SEL, BOOL) = (void *)method_getImplementation(n);
+    class_replaceMethod(c, t, imp_implementationWithBlock(^(id me, CADisplayLink *l) {
+        if (NSThread.isMainThread) {
+            UIView *v = (__bridge_transfer id)loadWeak((char *)(__bridge void *)me + 8);
+            if ([v isKindOfClass:UIView.class] && putAside(v)) { l.paused = YES; objc_setAssociatedObject(v, &kWaiting, l, OBJC_ASSOCIATION_RETAIN); return; }
+        }
+        tick(me, t, l); }), method_getTypeEncoding(m));
+    class_replaceMethod(UIView.class, h, imp_implementationWithBlock(^(UIView *me, BOOL hidden) { hide(me, h, hidden); if (!hidden) wakeRow(me); }), method_getTypeEncoding(n));
+}
+
 // From iOS 17 on, a layer hands out an object that takes its video. Here the layer takes the video itself.
 static void addVideoRenderer(void) {
     Class c = NSClassFromString(@"AVSampleBufferDisplayLayer"); if (!c || class_getInstanceMethod(c, sel_registerName("sampleBufferRenderer"))) return;
@@ -526,6 +584,7 @@ static void addMethods(void) {
     addVideoRenderer();
     addAlignment();
     addTextRedraw();
+    addRowRest();
     static char scrollKey;
     add(NSClassFromString(@"NSCollectionLayoutSection"), @"orthogonalScrollingProperties", "@@:", ^id(id me) {
         id p = objc_getAssociatedObject(me, &scrollKey);

@@ -27,7 +27,8 @@
  *  - With HSGUARD_AWAKE=1 ("Keep Hotspot Awake") the phone is kept from idle sleep while
  *    sharing runs (IOPM assertions).
  *
- * It reacts to dynamic store changes at once and also checks every 3 s.
+ * It reacts to dynamic store changes at once and also checks every 3 s, or every 30 s while
+ * sharing is off and the user doesn't want it on.
  * HSGUARD_SIM=<file> reads "state ustate hosts disc" from that file and only logs its
  * actions (for testing without a SIM). Sign with hsguard.xml. */
 #include <CoreFoundation/CoreFoundation.h>
@@ -60,6 +61,7 @@ extern int IOPMAssertionRelease(IOPMAssertionID aid);
 #define ST_OFF 1022
 #define REARM_EVERY 20.0
 #define TICK 3.0
+#define TICK_OFF 30.0        /* sharing is off and nobody wants it on: the store says when that changes */
 #define FIGHT_WINDOW 120.0   /* turned off again this soon after a restart = a "fight" */
 #define FIGHTS_MAX 3         /* ... this many fights within FIGHTS_SPAN = the user means it */
 #define FIGHTS_SPAN 600.0
@@ -214,6 +216,18 @@ static bool fight(double t) {
 	return true;
 }
 
+static dispatch_source_t gTimer;
+static bool gWatched;   /* the dynamic store tells about changes */
+
+static void pace(bool busy) {
+	static int was = -1;
+	busy = busy || !gWatched;
+	if (!gTimer || busy == was) return;
+	was = busy;
+	double every = busy ? TICK : TICK_OFF;
+	dispatch_source_set_timer(gTimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(every * NSEC_PER_SEC)), (uint64_t)(every * NSEC_PER_SEC), (uint64_t)(every / 12 * NSEC_PER_SEC));
+}
+
 static void check(const char *why) {
 	HS h = readState();
 	double t = now();
@@ -266,6 +280,7 @@ static void check(const char *why) {
 		}
 	}
 	holdAwake(running);
+	pace(running || intent == INTENT_ON || gSim);
 	gLast = h;
 }
 
@@ -301,9 +316,13 @@ int main(int argc, char **argv) {
 	CFArrayRef ka = CFArrayCreate(NULL, keys, 1, &kCFTypeArrayCallBacks);
 	if (!(watch && SCDynamicStoreSetNotificationKeys(watch, ka, NULL) && SCDynamicStoreSetDispatchQueue(watch, gQ)))
 		say("dynamic store notifications unavailable, polling only");
+	else gWatched = true;
 	dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, gQ);
 	dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), (uint64_t)(TICK * NSEC_PER_SEC), NSEC_PER_SEC / 4);
 	dispatch_source_set_event_handler(timer, ^{ check("tick"); });
+	gTimer = timer;
+	int asked;
+	notify_register_dispatch(INTENT_KEY, &asked, gQ, ^(int t) { check("the user's choice"); });
 	dispatch_resume(timer);
 	dispatch_main();
 }

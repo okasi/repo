@@ -28,16 +28,16 @@ Known noisy background processes (`cfprefsd`, `Spotlight`, `Preferences`, `Tunne
 
 ---
 
+WebKit and JavaScriptCore are not linked. `adsHookIfActive()` loads them and installs all hooks once a mitigation applies to the process, in `%ctor` or when the settings change; elsewhere the tweak stays dormant and WebKit isn't loaded.
+
 ## What it protects
 
 ### JIT Disable
 
 Prevents the WebKit JavaScript engine from using the Just-In-Time compiler, which is the execution primitive that most browser exploits rely on.
 
-- **iOS 16+**: Sets `WKWebpagePreferences.lockdownModeEnabled = YES` (the same mechanism the system uses for Lockdown Mode) **and** additionally sets `_WKProcessPoolConfiguration.JITEnabled = NO` via the private process pool API. Both mechanisms are applied together for maximum coverage — lockdown mode is the primary path; the pool config is a belt-and-suspenders fallback.
-- **iOS 15**: Sets `_WKProcessPoolConfiguration.JITEnabled = NO` via the private process pool configuration API only (lockdown mode is not available).
-
-Both paths are applied via `WKWebViewConfiguration` at the moment a `WKWebView` is initialized, so they take effect before any page loads.
+- **All versions (OkasiKit):** WebKit starts each web process with a bootstrap message, and `disable-jit` in it keeps that process to the interpreter. The tweak hooks `xpc_dictionary_set_string` (only in a process where a rule turns the JIT off, and before the first web view) and adds `disable-jit` to the message that carries `message-name` = `bootstrap`. Checked on iOS 16.7 in Safari: the JIT is off (a 30-million-step loop took 3.7 s instead of 0.15 s, `WebAssembly` is undefined). The two paths below did not do this: `-[WKProcessPool _configuration]` returns a copy, so `JITEnabled = NO` on it changes nothing, and `lockdownModeEnabled` on the default page preferences had no effect in Safari on iOS 16.
+- **iOS 16+**: also sets `WKWebpagePreferences.lockdownModeEnabled = YES` when a `WKWebView` is initialized.
 
 Two additional setter hooks prevent an exploit (or the host app) from re-enabling JIT after the tweak has disabled it:
 - `WKWebpagePreferences -setLockdownModeEnabled:` — if `applyDisableJIT` is set and the caller tries to pass `NO`, the call is silently dropped.

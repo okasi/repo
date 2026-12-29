@@ -8,7 +8,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Charging pauses at the limit and starts again 5% below it, while the phone keeps running from the charger. Some batteries take up to two minutes to react, so the level can pass the limit by a few percent.</string>
+			<string>Charging pauses at the limit and starts again 5 to 7% below it, while the phone keeps running from the charger. A worn battery's level goes on rising after charging stops, so OkasiKit learns by how much and stops up to 4% earlier. If your phone is on a charger most of the time, a lower limit like 60 or 70% is easier on the battery.</string>
 			<key>label</key>
 			<string>Charging</string>
 		</dict>

@@ -137,24 +137,27 @@ __asm__(".text\n.p2align 2\n_ok_name_override:\n"
         "ldr x0, [sp, #0x38]\n ldp x1, x2, [sp, #0x40]\n bl _ok_name_result\n ldp x29, x30, [sp], #0x50\n ret\n");
 extern void ok_name_override(void);
 
-__attribute__((constructor(101))) static void init(void) {
-    const uint32_t *f = dlsym(dlopen("/usr/lib/swift/libswiftCore.dylib", RTLD_LAZY), "swift_getTypeByMangledNameInContext");
-    if (!f) return;
-    ((const void *(*)(const char *, size_t, const void *, const void *))f)("Si", 2, NULL, NULL);   // sets the pointer up
-    for (int i = 0; i < 40; i++) if (f[i] >> 26 == 0x25) { f += i + ((int32_t)(f[i] << 6) >> 6); break; }
+// Where a Swift runtime function keeps its spare pointer, once it has been called; NULL when it looks different.
+void **ok_spare(const uint32_t *f) {
     for (int i = 0; i < 30; i++) {
         uint32_t a = f[i], b = f[i + 1], c = f[i + 2];   // adrp x, page; ldr y, [x, #n]; cbz y
         if ((a & 0x9f000000) != 0x90000000 || (b & 0xffc00000) != 0xf9400000 || (c & 0xff000000) != 0xb4000000) continue;
         if (((b >> 5) & 31) != (a & 31) || (b & 31) != (c & 31)) continue;
         int64_t page = (int64_t)(((uint64_t)((a >> 5) & 0x7ffff) << 2 | ((a >> 29) & 3)) << 43) >> 31;
-        void **slot = (void **)(((uintptr_t)(f + i) & ~0xfffull) + page + ((b >> 10) & 0xfff) * 8);
-        if (*slot) return;
-        *slot = (void *)ok_name_override;
-        // What the runtime puts there for a type that exists and for one that doesn't.
-        const void *(*find)(const char *, size_t, const void *, const void *) = dlsym(RTLD_DEFAULT, "swift_getTypeByMangledNameInContext");
-        find("Si", 2, NULL, NULL); uint8_t yes = (uint8_t)mark[3]; find("4None4NoneV", 11, NULL, NULL);
-        ready = yes == 0 && (uint8_t)mark[3] == 1;
-        return;
+        return (void **)(((uintptr_t)(f + i) & ~0xfffull) + page + ((b >> 10) & 0xfff) * 8);
     }
     os_log_error(OS_LOG_DEFAULT, "OKCompat: this iOS's Swift runtime looks different; some types won't be found");
+    return NULL;
+}
+__attribute__((constructor(101))) static void init(void) {
+    const uint32_t *f = dlsym(dlopen("/usr/lib/swift/libswiftCore.dylib", RTLD_LAZY), "swift_getTypeByMangledNameInContext");
+    if (!f) return;
+    ((const void *(*)(const char *, size_t, const void *, const void *))f)("Si", 2, NULL, NULL);   // sets the pointer up
+    for (int i = 0; i < 40; i++) if (f[i] >> 26 == 0x25) { f += i + ((int32_t)(f[i] << 6) >> 6); break; }
+    void **slot = ok_spare(f); if (!slot || *slot) return;
+    *slot = (void *)ok_name_override;
+    // What the runtime puts there for a type that exists and for one that doesn't.
+    const void *(*find)(const char *, size_t, const void *, const void *) = dlsym(RTLD_DEFAULT, "swift_getTypeByMangledNameInContext");
+    find("Si", 2, NULL, NULL); uint8_t yes = (uint8_t)mark[3]; find("4None4NoneV", 11, NULL, NULL);
+    ready = yes == 0 && (uint8_t)mark[3] == 1;
 }

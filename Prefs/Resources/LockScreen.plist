@@ -26,6 +26,24 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
+			<string>While the phone charges, the Lock Screen shows iOS 6’s big glossy battery with its reflection on black instead of your wallpaper, as long as there are no notifications. Works with or without the iOS 6 Lock Screen, and replaces iOS’s own charging screen. The number below it follows Battery Percentage in Settings.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>classicBattery</string>
+			<key>label</key>
+			<string>iOS 6 Charging Battery</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
 			<string>Pressing the side or Home button goes straight to the Home Screen (or the app you were in) instead of the Lock Screen. With a passcode set, Touch ID or the passcode is still needed whenever iOS would ask for it, so this never makes the phone less secure.</string>
 		</dict>
 		<dict>

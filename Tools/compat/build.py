@@ -46,7 +46,7 @@ def build(o, sources, *a):
 SWIFTS = [*[src(f) for f in SWIFT], *filter(None, [os.environ.get('OK_EXTRA_SWIFT')])]
 build(out('sw.o'), SWIFTS, 'xcrun', 'swiftc', *TARGET, '-parse-as-library', '-O', '-wmo', '-swift-version', '5', '-enable-library-evolution', '-enable-experimental-feature', 'RawLayout', '-enable-builtin-module',
    '-module-name', 'OKShim', '-Xfrontend', '-disable-availability-checking', '-c', *SWIFTS)
-OBJC = ('objc', 'graph', 'runtime', 'names', 'newapi')
+OBJC = ('objc', 'graph', 'runtime', 'names', 'conforms', 'newapi', 'kits')
 for f in OBJC:
     build(out(f + '.o'), [src(f + '.m')], *CLANG, '-fobjc-arc', '-Wno-everything', '-c', src(f + '.m'))
 OBJC += ('metal',)
@@ -63,7 +63,7 @@ demangle = lambda names: subprocess.run(['xcrun', 'swift-demangle', '-compact'],
 
 def norm(d):
     d = d.replace('OKAs_', '').replace('@Sendable ', '').replace('__C.', '')
-    d = re.sub(r'\b(OKShim|Swift|SwiftUI|WidgetKit|UIKit|Observation|Synchronization|Accessibility|PhotosUI|AppIntents|DeveloperToolsSupport|Charts|Dispatch|Symbols|TipKit|CryptoKit|Foundation|Vision|XPC|Network|StoreKit|MapKit|_MapKit_SwiftUI|FinanceKit|MarketplaceKit|CoreTransferable|AuthenticationServices|ExtensionFoundation|PencilKit|LocalAuthentication|_StringProcessing|CoreGraphics|Translation|SwiftData|LiveCommunicationKit|VisionKit)\.', '', d)
+    d = re.sub(r'\b(OKShim|Swift|SwiftUI|WidgetKit|UIKit|Observation|Synchronization|Accessibility|PhotosUI|AppIntents|DeveloperToolsSupport|Charts|Dispatch|Symbols|TipKit|CryptoKit|Foundation|Vision|XPC|Network|StoreKit|MapKit|_MapKit_SwiftUI|FinanceKit|MarketplaceKit|CoreTransferable|AuthenticationServices|ExtensionFoundation|PencilKit|LocalAuthentication|_StringProcessing|CoreGraphics|Translation|SwiftData|LiveCommunicationKit|VisionKit|RealityKit|RealityFoundation|HealthKit|WebKit|AVFoundation|_PhotosUI_SwiftUI|ObjectiveC)\.', '', d)
     d = re.sub(r'\(extension in \w+\):', '', d)
     d = re.sub(r' in \w+$', '', d)
     return re.sub(r'\s+', ' ', d)
@@ -85,7 +85,8 @@ for a, t in FORWARD:
     asm += [f'.globl _{a}', f'_{a}:', f' b "_{t}"']
 # Photo picking that reports every tap: iOS 16 knows the same two kinds, reported when done.
 PICK = '_$s8PhotosUI21PHPickerConfigurationV9SelectionO'
-CASES = {PICK + '10continuousyA2EmFWC': 0, PICK + '20continuousAndOrderedyA2EmFWC': 1, '_$s7SwiftUI11ControlSizeO10extraLargeyA2CmFWC': 3}   # and extra large controls, which are large ones
+CASES = {PICK + '10continuousyA2EmFWC': 0, PICK + '20continuousAndOrderedyA2EmFWC': 1, '_$s7SwiftUI11ControlSizeO10extraLargeyA2CmFWC': 3,   # and extra large controls, which are large ones
+         '_$s17RealityFoundation10BindTargetO7opacityyA2CmFWC': 3}   # .transform; see Reality.swift
 strings, aliases, stubs, data = [], [], [], []
 ABSENT = ('vpnInactive', 'isLeapMonth')   # cases of an enum iOS 16 has too: a number none of its own uses
 for i, (s, d) in enumerate(zip(syms, demangle(syms))):
@@ -137,7 +138,7 @@ sh(*CLANG, '-c', out('stubs.s'), '-o', out('stubs.o'))
 undefined = [x for _, t in FORWARD for x in ('-Xlinker', '-U', '-Xlinker', '_' + t)]
 lib = out('OKCompat16.dylib')
 sh('xcrun', 'swiftc', *TARGET, '-emit-library', out('sw.o'), *[out(f + '.o') for f in OBJC], out('stubs.o'), *undefined, '-lc++', '-o', lib,
-   '-framework', 'SwiftUI', '-framework', 'WidgetKit', '-framework', 'UIKit', '-framework', 'Foundation', '-framework', 'AVFAudio', '-framework', 'JavaScriptCore', '-framework', 'Accelerate', '-framework', 'ImageIO', '-framework', 'Metal', '-framework', 'MetalKit', '-framework', 'CoreGraphics', '-Xlinker', '-reexported_symbols_list', '-Xlinker', out('reexport.txt'), '-lswiftPhotosUI', '-Xlinker', '-alias_list', '-Xlinker', out('alias.txt'),
+   '-framework', 'SwiftUI', '-framework', 'WidgetKit', '-framework', 'UIKit', '-framework', 'Foundation', '-framework', 'AVFAudio', '-framework', 'JavaScriptCore', '-framework', 'Accelerate', '-framework', 'ImageIO', '-framework', 'Metal', '-framework', 'MetalKit', '-framework', 'HealthKit', '-framework', 'WebKit', '-framework', 'VideoToolbox', '-framework', 'CoreGraphics', '-Xlinker', '-reexported_symbols_list', '-Xlinker', out('reexport.txt'), '-lswiftPhotosUI', '-Xlinker', '-alias_list', '-Xlinker', out('alias.txt'),
    '-Xlinker', '-alias', '-Xlinker', '_$ss19__EmptyArrayStorageCN', '-Xlinker', '_$ss20__StaticArrayStorageCN',   # an identical class; re-exported
   
    '-Xlinker', '-install_name', '-Xlinker', '/var/jb/usr/lib/okasikit/OKCompat16.dylib')
@@ -149,7 +150,7 @@ sh('xcrun', 'strip', '-x', lib)
 place = {l.split()[2]: int(l.split()[0], 16) for l in sh('xcrun', 'nm', '-gU', lib).splitlines() if l[0] in '0123456789abcdef'}
 code = bytearray(open(lib, 'rb').read())   # __TEXT starts the file, so an address in it is a place in the file
 for name, slot in (('_$s6OKShim11OKAs_DoubleV7SwiftUI10AnimatableAAMc', '_ok_double_type'), ('_$s6OKShim18OKAs_KeyEquivalentVSHAAMc', '_ok_key_type'), ('_$s6OKShim18OKAs_KeyEquivalentVSQAAMc', '_ok_key_type'),
-                   ('_$s6OKShim12OKAs_CGFloatV7SwiftUI10AnimatableAAMc', '_ok_cgfloat_type'), ('_$s6OKShim9OKAs_UUIDVSLAAMc', '_ok_uuid_type'), ('_$s6OKShim16OKAs_NeverResultV10AppIntents06IntentD0AAMc', '_ok_never_type'),
+                   ('_$s6OKShim12OKAs_CGFloatV7SwiftUI10AnimatableAAMc', '_ok_cgfloat_type'), ('_$s6OKShim9OKAs_UUIDVSLAAMc', '_ok_uuid_type'), ('_$s6OKShim11OKAs_CGSizeVSHAAMc', '_ok_cgsize_type'), ('_$s6OKShim12OKAs_CGPointVSHAAMc', '_ok_cgpoint_type'), ('_$s6OKShim16OKAs_NeverResultV10AppIntents06IntentD0AAMc', '_ok_never_type'),
                    ('_$s6OKShim10OKAs_NeverVSeAAMc', '_ok_never_type'), ('_$s6OKShim10OKAs_NeverVSEAAMc', '_ok_never_type')):
     at = place[name]
     struct.pack_into('<i', code, at + 4, place[slot] - (at + 4)); flags, = struct.unpack_from('<I', code, at + 12)
@@ -169,7 +170,9 @@ if PROBE:
     print('gaps:', len(gone)); syms = [s for s in syms if s not in gone]
 elif gone:
     sys.exit('not exported: ' + ' '.join(gone))
-open(out('OKCompat16.syms'), 'w').write('\n'.join(syms) + '\n')
+# okctl leaves a function where the app looks for it unless it's listed here. So list those too that stand in for one iOS has under the same name.
+listed = syms + sorted(s for s in exported - set(syms) if 'OKShim' not in s)
+open(out('OKCompat16.syms'), 'w').write('\n'.join(listed) + '\n')
 print(f'OKCompat16.dylib: {len(syms)} symbols, {len(stubs)} without an implementation')
 
 # Libraries this SDK has and iOS 16 doesn't: the package links these names to ours (OK_COMPAT_NEWLIBS).

@@ -103,7 +103,7 @@ extension ChartContent {
 extension View { public func chartGesture<G: Gesture>(_ g: @escaping (ChartProxy) -> G) -> some View { chartOverlay { p in Color.clear.contentShape(Rectangle()).gesture(g(p)) } } }
 
 /// What a chart builder makes of several parts, joined pairwise the way iOS 16's builders do.
-@frozen public struct BuilderTuple<each T> { var elements: (repeat each T) }
+@frozen public struct BuilderTuple<each T> { var elements: (repeat each T); public init(elements: (repeat each T)) { self.elements = elements } }
 extension BuilderTuple: ChartContent where repeat each T: ChartContent { public var body: some ChartContent { var a: AnyChartContent?
   func add<C: ChartContent>(_ c: C) { if let b = a { a = AnyChartContent(erasing: ChartContentBuilder.buildPartialBlock(accumulated: b, next: c)) } else { a = AnyChartContent(erasing: c) } }
   repeat add(each elements); return a! } }

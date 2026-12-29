@@ -7,7 +7,7 @@ code safely and how to ship a release.
 ## What this is
 
 One rootless jailbreak package (`com.okasi.okasikit`) with one Settings pane.
-It bundles AntiDarkSword and the hotspot keep-alive / VPN-sharing daemons,
+It bundles exploit protection (`vendor/AntiDarkSword`, the Security page) and the hotspot keep-alive / VPN-sharing daemons,
 plus our own SpringBoard, app, containermanagerd and battery features.
 This repo is also the Sileo repo: `docs/` is served by GitHub Pages at
 https://okasi.github.io/repo/, so **pushing to `main` publishes a release to users**.
@@ -22,20 +22,30 @@ https://okasi.github.io/repo/, so **pushing to `main` publishes a release to use
 | Path | Runs in | Notes |
 | --- | --- | --- |
 | `Shared/OKPrefs.h` | everything | Setting keys and **defaults** (`OKDefaults`), file paths, notify names, `OKWriteSetting` |
+| `Shared/OKDNS.h`, `Shared/OKHistory.h`, `Shared/OKDash.h` | okctl, Settings, dashboard | Private DNS choices; the battery history's record format; the dashboard's port and password hash |
+| `Shared/OKChargeLimit.h` | okctl | Limit Charging's decision, plain C: after a change, run it on a Mac against simulated charges (new and worn batteries) |
+| `Shared/OKHotspot.h` | hsdevices, okctl, Settings, dashboard | Device Controls: the rules and usage files, by MAC address, and their notify names |
 | `Shared/OKHook.h` | tweaks | `OKHasMethod` guard used before every `%init` |
-| `Tweaks/OKSystem/` | SpringBoard, Settings, App Store, appstored, itunesstored, installd | `Tweak.x` core, `Extras.x` most SpringBoard features, `Themes.x`, `Hotspot.x`, `ClassicLock.x` (iOS 6 Lock Screen; its view, `ClassicLockView.m`, is plain UIKit and runs in the Simulator), `HomeTorch.x` (hold Home for the flashlight), `Store.x` (App Store: Versions list, "Requires iOS" notice) |
+| `Tweaks/OKSystem/` | SpringBoard, Settings, App Store, appstored, itunesstored, installd | `Tweak.x` core, `Extras.x` most SpringBoard features, `Themes.x`, `Hotspot.x`, `ClassicLock.x` (iOS 6 Lock Screen; its view, `ClassicLockView.m`, is plain UIKit and runs in the Simulator), `ClassicHUD.x` (iOS 6 volume, ringer and Low Battery popups and charging battery; `ClassicHUDView.m` is plain UIKit, `ClassicHUDArt.m` plain Core Graphics so it can be compared with the originals on a Mac), `ClassicMotion.x` (iOS 6 unlock and app animations: Core Animation added on top, never a view's own values), `ClassicHome.x` (iOS 6 dock, folders, badges, names, page dots: our views beside iOS's, which are hidden, and all live), `ClassicBar.x` (iOS 6 status bar; SpringBoard draws every app's bar, so nothing runs in apps; `ClassicBarView.m` is plain UIKit), `HomeTorch.x` (hold Home for the flashlight), `Containers.x` (an icon per container, switching before the app opens), `Store.x` (App Store: Versions list, "Requires iOS" notice), `Switcher.x` (Close All in the app switcher) |
 | `Tweaks/OKContainers/` | containermanagerd | per-app data containers |
-| `Tweaks/OKApp/` | every app | animation speed, container HOME, version reporting |
+| `Tweaks/OKIdentity/` | App Store apps that have containers, and their extensions | not a tweak ElleKit loads: `OKPatches` loads it (`loadIdentity`) from `/var/jb/usr/lib/okasikit`; a container's own identifiers and model, keychain and app group files, and the lock's cover (`Shared/OKIdentity.h`, `Shared/OKContainersState.h`) |
+| `Tweaks/OKApp/` | every app | animation speed, container HOME, version reporting; `ClassicKeys.x` (iOS 6 keyboard; `ClassicKeysArt.c` is plain Core Graphics). UIKit keeps drawn keys on disk: raise `OK_KEYS_VERSION` whenever the drawing changes. `KeyHaptics.x` (keyboard haptics: adds players for space and Return to iOS's own typing engine; with haptics on, the app and not mediaserverd loads the key clicks, so iOS 6's click is exchanged there too) |
+| `Tweaks/OKSounds/` | mediaserverd | iOS 6 sounds: hooks `AudioFileOpenURL` only. Never hook `open` there, it crashes. Loaded sounds are cached, so it restarts itself when the setting changes |
 | `Tweaks/OKExtensions/` | extensionkitservice, pkd, dasd | newer-iOS apps' widgets, extensions and background launches: adds `OKCompat16.dylib` to their launch and has okctl catch them |
-| `Tweaks/OKPatches/` | every Foundation process (backup fix only in backupd/BackupAgent2) | security fixes Apple hasn't shipped for this iOS, one switch each: Brotli (libcompression + JetEngine, decoder wrapped in `Brotli.c`, checked on a Mac with `check.c` + `scripts/check-brotli.sh`), TLS certificate chain (libboringssl), backups (MobileBackup). `notes/cve-audit/` lists the CVEs Apple fixed after iOS 16.7.16 and what each needs |
-| `Tools/okctl/main.m` | root daemon + CLI | applies settings: launchd services, hotspot daemons, containers, battery/charging, clean up |
+| `Tweaks/OKPatches/` | every Foundation process (backup fix only in backupd/BackupAgent2) | security fixes Apple hasn't shipped for this iOS, one switch each: Brotli (libcompression + JetEngine, decoder wrapped in `Brotli.c`, checked on a Mac with `check.c` + `scripts/check-brotli.sh`), TLS certificate chain (libboringssl), backups (MobileBackup), glyph shapes (CoreGraphics), XSLT in WebKit (libxslt), and the notification text AppPrediction logs (the old entries are blanked inside `duetexpertd`: the okctl daemon can't open that folder; `Tweak.x` has the stream's format). `notes/cve-audit/` lists the CVEs Apple fixed after iOS 16.7.16 and what each needs |
+| `Tweaks/OKPatches/Emoji.x` | every process with CoreText | iOS 27 emoji, built into OKPatches so that processes load one library less: gives GSFont, CoreEmoji and EmojiFoundation our files and lists (`EmojiLists.h` holds iOS 27's keyboard categories, and the new single characters CoreText must be told the font has). Hook no function under four instructions here or in any app: the hook then takes a breakpoint, and apps that handle their own crashes (Edge) end there |
+| `Tools/okctl/main.m` | root daemon + CLI | applies settings: launchd services, hotspot daemons, containers, battery/charging, clean up. `dns.m` (Private DNS) and `history.m`'s power log import run as short-lived `okctl` children, because launchd gives the daemon little memory |
 | `Tools/okctl/entitlements.plist` | | add entitlements here when okctl calls a new private API |
-| `Tools/hotspot/` | | builds pftun/misctl/hsguard from vendored sources |
+| `Tools/hotspot/` | | builds pftun/misctl/hsguard from vendored sources, and our `hsdevices` (Device Controls, `hsdevices.m`): pf and dummynet rules per hotspot device. The kernel skips dummynet rules until a first pipe is made, and counts a packet that no filter rule matches twice; the comments there say how both are handled |
 | `Tools/launcher/` | Home Screen | `OkasiKit.app`: opens `prefs:root=OkasiKit`; registered by `uicache` in postinst, unregistered in prerm |
-| `Tools/compat/` | newer-iOS apps | builds `OKCompat16.dylib`, iOS 17/18 API for iOS 16 (`syms.txt` lists what it exports; `newapi.m` adds missing Objective-C methods; `metal.mm` converts newer shaders; `packs.mm` reads type names iOS 16's Swift can't); loaded by `Tweaks/OKSystem/Compat.x` and `Tools/okctl/compat.m`, see `Shared/OKCompat.h` |
+| `Tools/compat/` | newer-iOS apps | builds `OKCompat16.dylib`, iOS 17/18 API for iOS 16 (`syms.txt` lists what it exports; `newapi.m` adds missing Objective-C methods, `kits.m` those of the media, Health, web and accessory frameworks; `metal.mm` converts newer shaders; `packs.mm` reads type names iOS 16's Swift can't); loaded by `Tweaks/OKSystem/Compat.x` and `Tools/okctl/compat.m`, see `Shared/OKCompat.h` |
 | `Tools/identify/` | okctl (python3) | `okasikit-identify`: probes one hotspot device and prints JSON (name, kind, SF Symbol, details) |
+| `Tools/dashboard/` | its own daemon, as mobile | web dashboard: `main.m` is the HTTP server and API, `screen.m` reads the screen, `web/` the page (no build step, no outside resources; the Content-Security-Policy forbids inline scripts). Settings come from the pane's plists; `dash*` keys must stay unsettable from the web. Its red dot is `Tweaks/OKSystem/Dash.x` |
+| `Tools/ios6/` | root, started by okctl when the iOS 6 theme is chosen or (with `sounds`) iOS 6 Sounds, or (with `look`) iOS 6 Home Screen or Status Bar is turned on | downloads the icons and sounds from Apple's iOS 6.1.3 update by byte range (offsets and SHA-256 in `main.m`) and writes the theme. Never commit Apple's artwork or sounds. Raise `OK_IOS6_VERSION` (`Shared/OKThemes.h`) or `OK_SOUNDS_VERSION` (`Shared/OKSounds.h`) or `OK_LOOK_VERSION` (`Shared/OKLook.h`) when its output changes. `Themes.x` draws other apps' icons, Calendar and Clock for a theme with `OKClassic` |
+| `Tools/emoji/` | root, started by okctl when iOS 27 Emoji is turned on or a language comes into use | downloads the emoji font and lists from Apple's iOS 27.3.1 update by byte range (positions, cluster keys and SHA-256 in `main.m` and `languages.h`), and converts them. Never commit them. Raise `OK_EMOJI_VERSION` (`Shared/OKEmoji.h`) when its output changes. The font can only be made on iOS: a Mac's CoreText draws nothing for it |
+| `Tools/tunnel/` | root, started by `okctl net` | Go: a container's tunnel interface with SOCKS5, HTTP or WireGuard behind it. Run `go test` there after a change (add `-race` for concurrency). `Tools/okctl/net.m` makes the kernel rules that hold the app to it |
 | `Tools/tailscale/` | | entitlements for `tailscaled`, which `scripts/build-tailscale.sh` builds from Tailscale's source (Remote Access) |
-| `Prefs/` | Settings | `OKRootListController.m` (root list, status rows, feature greying), one `Resources/<Page>.plist` per page |
+| `Prefs/` | Settings | `OKRootListController.m` (root list, status rows, feature greying), one `Resources/<Page>.plist` per page; `OKHistoryController.m` (Battery History; its charts, `OKHistoryView.m`, are plain UIKit and run in the Simulator); `OKDeviceController.m` (one hotspot device) |
 | `layout/` | | LaunchDaemon plist, PreferenceLoader entry, DEBIAN scripts |
 | `vendor/` | | upstream code (`brotli` is the decoder only, unmodified from its release tag); keep changes minimal and note them in README "Layout" |
 | `docs/` | | repo index, debs, depictions (`.json` for Sileo, `.html` for others), `index.html`, `wordmark.png` (Sileo depiction header; the Settings header draws the same `>okasi_kit` in code) |
@@ -48,7 +58,7 @@ export THEOS=$HOME/theos PATH=/opt/homebrew/opt/make/libexec/gnubin:$PATH
 ./scripts/build.sh          # full package + docs/debs + repo index
 ```
 
-- `build.sh` is the only supported way to make a release deb. It builds AntiDarkSword with its own build system and merges it in. A plain `make package` fails at staging without `.build/ads-stage`.
+- `build.sh` is the only supported way to make a release deb. It builds `vendor/AntiDarkSword` with its own build system and merges it in. Its levels are stored as 2 (shown as Level 1) and 3 (Level 2); 1 is a level we removed and counts as 2. `config/target.mk` must keep defining `THEOS_PACKAGE_SCHEME_ROOTLESS`: without it the code looks outside `/var/jb` and does nothing in sandboxed apps, with no error. Its pane runs as mobile and can't load or unload a daemon: okctl does that for the Honeypot (`OKApplyDecoy`). A plain `make package` fails at staging without `.build/ads-stage`.
 - To iterate on one component, use the same flags:
 
   ```sh
@@ -69,6 +79,7 @@ export THEOS=$HOME/theos PATH=/opt/homebrew/opt/make/libexec/gnubin:$PATH
 - **Settings flow:**
   - The pane and `okctl set` call `OKWriteSetting`, which writes cfprefsd *and* synchronously writes `/var/jb/var/mobile/Library/OkasiKit/settings.plist`, then posts `com.okasi.okasikit/apply`.
   - Components read through `OKPrefs.h` helpers and reload on that notification.
+  - The pane shows what is in effect (`readPreferenceValue:` reads through `OKPrefs.h`), not cfprefsd's copy: the two can differ.
   - Don't read the cfprefsd plist directly: Dopamine stores it in different places for different processes.
 - **Adding a setting** touches all of these:
   1. a default in `OKDefaults()`;
@@ -81,6 +92,11 @@ export THEOS=$HOME/theos PATH=/opt/homebrew/opt/make/libexec/gnubin:$PATH
   - **Teardown** (`okctl teardown`, run on uninstall) must restore anything we changed in iOS.
   - Keep logs low-volume: the daemon runs forever, and `okctl.log` is what users send for bug reports. Log state changes, not every timer tick.
 - **Logging:** tweaks use `os_log_create("com.okasi.okasikit", "<component>")`. okctl's `OKLog` also goes to `/var/jb/var/log/okctl.log`.
+- **Containers' network rules** (`Tools/okctl/net.m`): the kernel drops them with the process that made them, and a rule that scopes an app to an interface stops counting once that interface is gone. So a forked holder keeps the old rules until the next `okctl net` has its own (`NHold`), and `routeRules` leaves the app no other interface. After a change, watch from inside an app that new connections never leave directly while `okctl net` is restarted and killed, and while `okasikit-tunnel` is killed.
+- **An app's container changes** only with the app closed, and okctl closes it before it posts `OK_NOTIFY_CONT_CHANGED`; SpringBoard waits for containermanagerd's answer to that before it opens the app.
+- **Idle cost:** nothing of ours may poll while its feature has nothing to do. Wait for an event (notify, dynamic store, kernel event) and keep a slow timer (30 s or more, with leeway) as a fallback. Check with `proc_pid_rusage` wakeups at rest: each daemon under 0.2 a second.
+- **Cost of every process start:** a tweak's filter counts too. ElleKit looks a `Bundles` entry up in each process, and one that isn't loaded there has CoreFoundation go through every framework (93 ms in a UIKit process). For a single app or daemon use `Executables`. `okctl` exchanges PreferenceLoader's filter for that reason (`OKFastPreferenceLoader`). The frameworks a tweak links count as well: one that linked WebKit loaded it and 81 more libraries into every app, widget and 40 daemons, so load such a framework with `dlopen` where a feature needs it. `MSFindSymbol` (use `dlsym` for exported names), `dladdr` in an add-image callback and `localizedCaseInsensitiveContainsString:` cost 1 to 3 ms each. Every library costs about 1 ms per process even when it does nothing, so add to an existing tweak, or have one load it where it's needed. Settings come from `OKReadPrefs()`, which all our tweaks in a process share. `_dyld_get_image_name(0)` is the jailbreak's library, not the program. Measure inside an `.app` too: much of `OKApp` runs only there. Measure by spawning an empty program 40 times and comparing its CPU time, old and new in turns: the CPU's speed changes by half between runs.
+- **No endless Core Animation** for something that only switches now and then: while one runs, iOS draws the screen 60 times a second. Use a timer that stops when the view leaves its window.
 - **Battery safety:** never raise thermal or battery protection thresholds, and never charge faster than thermalmonitord asks for. Charge-rate features may only make charging slower or stop it from pausing.
 - Style:
   - ObjC with ARC.
@@ -93,6 +109,11 @@ export THEOS=$HOME/theos PATH=/opt/homebrew/opt/make/libexec/gnubin:$PATH
 - `build.py` fails when a symbol in `syms.txt` has no implementation. `OK_PROBE=1` leaves gaps instead, for development only.
 - The library exports under Apple's names. Calling the function you replace from inside its replacement calls yourself forever; reach iOS's version another way (`style.format(self)`, not `formatted(style)`).
 - Never name an app in code: everything goes by `OKNewerAppMinimum`. List a symbol in `syms.txt` as soon as it's implemented, not when an app first asks for it.
+- `okctl compat` finds missing imports only. Objective-C methods iOS 16 lacks show up as crashes (`unrecognized selector`); UIKit, AVFoundation and the like answer zero instead (`addFallback` in `newapi.m`), other frameworks need the method added.
+- `conforms.m` answers Swift's "does this type conform" questions from a table; it must give exactly what iOS would. After changing it, link a check that also asks the original (`OK_EXTRA`) and compare a few hundred thousand answers.
+- `okctl` sends an import through every loaded library only when this iOS lacks it where the app looks (`OKExports`); dyld needs up to 0.1 ms for each, and doing it for all of them took up to half of the start. Keep the code each import goes through (`OKFixImage`) free of objects: large apps have 60,000, and the app waits meanwhile.
+- Measure speed with Low Power Mode off (it nearly halves the CPU). `autoLowPower` turns it on after 5 minutes without a touch, also in the middle of a scripted test.
+- `UIUpdateLink` without continuous updates rests after half a second without a layer commit (`newapi.m`). A timer that ticks for as long as an app is open keeps the CPU from sleeping: 60 wakeups a second while nothing moves is the sign.
 - `ok_hook` only from a constructor: it stops all threads, and one of them may hold a lock it needs.
 - iOS 17 and 18 moved some Swift libraries into their frameworks. The ones to load for an app are in `OK_MOVED_LIBS` (`Shared/OKCompat.h`).
 - Scripts for web views are in `newapi.m` (`addWebScripts`). A blank web page is usually missing JavaScript: catch `error` events in every frame to see which.
@@ -103,6 +124,9 @@ export THEOS=$HOME/theos PATH=/opt/homebrew/opt/make/libexec/gnubin:$PATH
 - Dead taps while the view tree looks right: iOS 16's list rows remember where they were before the page moved (`listHit` in `newapi.m`). Tap at the old offset to check.
 - Newer option numbers can throw on iOS 16 instead of returning an error (`LAPolicy` 3 and 4, `addPolicies`).
 - App Store binaries that need iOS 26 lack the copy protection data iOS 16 reads. They can't start; leave it at that.
+- The queue for app launches in `compat.m` is busy for half a second after each start. Anything an app may need right then, like the announcement of its extension, gets a queue of its own. In the system log, `not watched` for an extension means okctl answered too late; iOS logs only the first few crashes that follow.
+- An app that keeps using CPU while nothing moves: swizzle `-[CALayer _copyRenderLayer:layerFlags:commitFlags:]` in an `OK_EXTRA` file and count per layer; the one committed 60 times a second, with its superlayers, names the view. Hidden list rows were one case (`addRowRest` in `newapi.m`).
+- iOS ends extensions over a memory limit (30 MB for widgets, 24 MB for notification services) without a crash log: look for `per-process-limit` in the newest `JetsamEvent`. What we add counts, so `OKMoreMemory` (`compat.m`) lets the ones we add to use 80 MB. iOS puts its limit back at each change of state (started, asleep, awake), so it is set again on runningboardd's own events; check the limit over the widget's whole life, not just after the start.
 - After changing `compat.m` or launch code, start one app 20 times or more: races there fail only one start in ten or so.
 
 ## Testing on a device
@@ -134,6 +158,8 @@ export THEOS=$HOME/theos PATH=/opt/homebrew/opt/make/libexec/gnubin:$PATH
 ## Release flow
 
 Bump the version every time something user-visible ships (`1.6.10` → `1.6.11`).
+
+Check whether the Security page's user agents are still current ("Latest iOS" above all). They are fixed text in two places, `vendor/AntiDarkSword/ADSUserAgents.h` (the default) and `antidarkswordprefs/Resources/Root.plist` (the list). When one changes, add the old string to `ads_current_ua`, so a saved choice moves along. Safari on iOS 26 and later still says `iPhone OS 18_7`; only `Version/` follows iOS.
 
 1. Update the version in `control`, `docs/index.html` and `docs/depictions/com.okasi.okasikit.html`.
 2. In `docs/depictions/com.okasi.okasikit.json`:

@@ -33,9 +33,10 @@ public enum AccessibilityNotification {
   public struct Announcement: _AccessibilityNotifications { let text: Any; public init(_ s: String) { text = s }; public init(_ s: AttributedString) { text = NSAttributedString(s) }; public var ok: (UIAccessibility.Notification, Any?) { (.announcement, text) } }
   public struct LayoutChanged: _AccessibilityNotifications { let e: Any?; public init(_ e: Any? = nil) { self.e = e }; public var ok: (UIAccessibility.Notification, Any?) { (.layoutChanged, e) } }
   public struct ScreenChanged: _AccessibilityNotifications { let e: Any?; public init(_ e: Any? = nil) { self.e = e }; public var ok: (UIAccessibility.Notification, Any?) { (.screenChanged, e) } } }
-extension AttributeScopes.AccessibilityAttributes { @frozen public enum AnnouncementPriorityAttribute: AttributedStringKey {
+extension AttributeScopes.AccessibilityAttributes { @frozen public enum OKAs_AnnouncementPriorityAttribute: AttributedStringKey {
   public enum AnnouncementPriority: String, Codable, Sendable { case low, `default`, high }
-  public typealias Value = AnnouncementPriority; public static var name: String { "OKAnnouncementPriority" } } }
+  public typealias Value = AnnouncementPriority; public static var name: String { "OKAnnouncementPriority" } }
+  public var accessibilitySpeechAnnouncementPriority: OKAs_AnnouncementPriorityAttribute { fatalError() } }   // only its name is ever used
 
 // MARK: previews, never run outside Xcode
 @MainActor public struct Preview { public enum ViewTraits { } }

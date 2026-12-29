@@ -5,7 +5,7 @@ include $(THEOS)/makefiles/common.mk
 HS = ../../vendor/hotspot-vpn-keepalive/phone
 XNU := $(abspath ../../.deps/xnu)
 
-TOOL_NAME = pftun misctl hsguard
+TOOL_NAME = pftun misctl hsguard hsdevices
 
 pftun_FILES = $(HS)/pftun/pftun.c
 pftun_CFLAGS = -I$(XNU) -DPRIVATE -D__APPLE_API_PRIVATE -Wno-everything
@@ -21,5 +21,11 @@ hsguard_CFLAGS = -Wno-everything
 hsguard_FRAMEWORKS = CoreFoundation SystemConfiguration IOKit
 hsguard_CODESIGN_FLAGS = -Shsguard.xml
 hsguard_INSTALL_PATH = /usr/local/bin
+
+hsdevices_FILES = hsdevices.m clients.m
+hsdevices_CFLAGS = -fobjc-arc -I$(XNU) -DPRIVATE -D__APPLE_API_PRIVATE -Wno-macro-redefined -Wno-typedef-redefinition
+hsdevices_FRAMEWORKS = Foundation SystemConfiguration
+hsdevices_CODESIGN_FLAGS = -Shsdevices.xml
+hsdevices_INSTALL_PATH = /usr/local/bin
 
 include $(THEOS_MAKE_PATH)/tool.mk
