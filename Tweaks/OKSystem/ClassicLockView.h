@@ -14,8 +14,7 @@
 @property (nonatomic, copy) UIView *(^liftHost)(void);
 @property (nonatomic, copy) void (^onHold)(BOOL held);   // a finger is on the knob or the camera
 @property (nonatomic) BOOL showsCamera;
-// Solid bars while notifications scroll underneath, so text never shows through.
-- (void)setTopCovered:(BOOL)top bottomCovered:(BOOL)bottom;
+@property (nonatomic) BOOL awake;   // on a lit screen: only then does the light run through the text
 - (void)updateClock;
 - (void)slideAway;                        // unlocking: the bars leave the screen
 - (void)resetAnimated:(BOOL)animated;     // bars and knob back in place

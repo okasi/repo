@@ -29,6 +29,7 @@
 @end
 @interface CSCoverSheetViewController : UIViewController
 - (BOOL)isPasscodeLockVisible;
+- (BOOL)isMainPageVisible;
 - (void)activateCameraViewAnimated:(BOOL)animated sendingActions:(id)actions completion:(void (^)(void))completion;
 @end
 @interface SBFUserAuthenticationController : NSObject
@@ -85,11 +86,23 @@ static void CHide(UIView *v, BOOL hide) {
     }
 }
 
+static BOOL cAppeared = YES;  // iOS shows this screen, lit or dark
 static int cBlanked;          // hasBlankedScreen: its state is 1 while the screen is dark
 void OKClassicHUDCoverChanged(void);
 void OKClassicBarCoverChanged(void);
 
 static BOOL CShown(void) { return cOn && cLocked; }
+static void CWake(void) {
+    uint64_t dark = 0;
+    notify_get_state(cBlanked, &dark);
+    cView.awake = cAppeared && !dark;
+}
+
+// The blur iOS puts behind the status bar once notifications are scrolled. It's taller
+// than the bar, so it would smear the edge of the glass.
+static void CHideStrip(void) {
+    CHide(CValue([[%c(SBLockScreenManager) sharedInstance] coverSheetViewController], @"statusBarBackgroundView"), CShown());
+}
 
 static void CHideStockViews(CSCoverSheetView *cover) {
     // The clock, date and widgets; before iOS 16 there may be no clipping view around them.
@@ -99,6 +112,7 @@ static void CHideStockViews(CSCoverSheetView *cover) {
     // The padlock sits where the clock is now, but Face ID needs it on the passcode screen.
     BOOL passcode = [[[%c(SBLockScreenManager) sharedInstance] coverSheetViewController] isPasscodeLockVisible];
     CHide(CValue(cover, @"proudLockContainerView"), CShown() && !passcode);
+    CHideStrip();
 }
 
 static void CResetSoon(double seconds) {
@@ -178,24 +192,6 @@ static void CHold(BOOL held) {
 
 static UIEdgeInsets CSafeArea(UIView *v) { return v.window ? v.window.safeAreaInsets : v.safeAreaInsets; }
 
-// Solid bars while a notification or the player is scrolled underneath them.
-static void CUpdateCovered(void) {
-    UIScrollView *list = [cList notificationListScrollView];
-    if (!CShown() || !cView.superview || !list) return;
-    CGRect b = cView.bounds;
-    CGFloat top = [OKClassicLockView topHeightForBounds:b safeArea:CSafeArea(cView)];
-    CGFloat bottom = b.size.height - [OKClassicLockView bottomHeightForBounds:b safeArea:CSafeArea(cView)];
-    BOOL underTop = NO, underBottom = NO;
-    for (UIView *v in list.subviews) {
-        if (v.hidden || v.alpha < 0.01 || v.bounds.size.height < 2) continue;
-        CGRect r = [cView convertRect:v.bounds fromView:v];
-        if (CGRectGetMaxX(r) <= 0 || CGRectGetMinX(r) >= b.size.width) continue;
-        if (CGRectGetMinY(r) < top - 2 && CGRectGetMaxY(r) > 0) underTop = YES;
-        if (CGRectGetMaxY(r) > bottom + 2 && CGRectGetMinY(r) < b.size.height) underBottom = YES;
-    }
-    [cView setTopCovered:underTop bottomCovered:underBottom];
-}
-
 static void CRefresh(void) {
     [cPage ok_layoutClassicLock];
     if (cCover) CHideStockViews(cCover);
@@ -265,8 +261,15 @@ static void CSetLocked(BOOL locked) {
 }
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
+    cAppeared = YES;
     [cView resetAnimated:NO];
     [cView updateClock];
+    CWake();
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    cAppeared = NO;
+    CWake();
 }
 %end
 
@@ -283,6 +286,7 @@ static void CSetLocked(BOOL locked) {
         // The whole screen, because the wallpaper isn't part of the Lock Screen's own views.
         cView.screenPicture = ^UIView *{ return [UIScreen.mainScreen snapshotViewAfterScreenUpdates:NO]; };
         cView.liftHost = ^UIView *{ return cView.window; };
+        CWake();
     }
     // Right above the notification list, so whatever iOS opens on top of the
     // page (an expanded notification) stays on top.
@@ -295,7 +299,6 @@ static void CSetLocked(BOOL locked) {
     }
     if (!CGRectEqualToRect(cView.frame, self.bounds)) cView.frame = self.bounds;
     [cView setNeedsLayout];
-    CUpdateCovered();
 }
 - (void)layoutSubviews {
     %orig;
@@ -304,7 +307,7 @@ static void CSetLocked(BOOL locked) {
 }
 %end
 
-// Notifications and the player sit between the bars.
+// Notifications and the player rest between the bars, and are seen through the glass when scrolled.
 %hook CSCombinedListViewController
 - (UIEdgeInsets)_listViewDefaultContentInsets {
     UIEdgeInsets i = %orig;
@@ -316,12 +319,22 @@ static void CSetLocked(BOOL locked) {
     i.bottom = [OKClassicLockView bottomHeightForBounds:b safeArea:CSafeArea(self.view)] + 8;
     return i;
 }
-- (void)scrollViewDidScroll:(UIScrollView *)scroll {
-    %orig;
-    CUpdateCovered();
-}
 %end
 
+%end
+
+// Once its own clock is scrolled away, iOS shows the time in the status bar. Ours never leaves.
+%group ClassicLockTop
+%hook CSCoverSheetViewController
+- (BOOL)shouldShowLockStatusBarTime {
+    BOOL show = %orig;
+    return show && !(CShown() && [self isMainPageVisible] && ![self isPasscodeLockVisible]);
+}
+- (void)_createStatusBarBackgroundViewIfNeeded {
+    %orig;
+    CHideStrip();
+}
+%end
 %end
 
 // With the iOS 6 sounds every unlock is heard: with Touch ID, a passcode, or on
@@ -378,10 +391,10 @@ void OKClassicLockInit(NSMutableDictionary *features) {
         && CHas(@"CSMainPageView", layoutSubviews, "v")
         && CHas(@"CSCoverSheetViewController", _updateProudLockView, "v")
         && CHas(@"CSCoverSheetViewController", viewWillAppear:, "vB")
+        && CHas(@"CSCoverSheetViewController", viewDidDisappear:, "vB")
         && CHas(@"CSCoverSheetViewController", isPasscodeLockVisible, "B")
         && CHas(@"CSCoverSheetViewController", activateCameraViewAnimated:sendingActions:completion:, "vB@@")
         && CHas(@"CSCombinedListViewController", _listViewDefaultContentInsets, "{")
-        && CHas(@"CSCombinedListViewController", scrollViewDidScroll:, "v@")
         && CHas(@"CSCombinedListViewController", notificationListScrollView, "@")
         && CHas(@"CSCombinedListViewController", _layoutListView, "v")
         && OKHasMethod(cLog, @"SBLockScreenManager", @selector(sharedInstance), YES, "@")
@@ -397,6 +410,9 @@ void OKClassicLockInit(NSMutableDictionary *features) {
     cOn = OKBool(OKReadPrefs(), @"classicLock");
     if (cOn) CLoadUnlockSoon();
     %init(ClassicLock);
+    if (CHas(@"CSCoverSheetViewController", shouldShowLockStatusBarTime, "B")
+        && CHas(@"CSCoverSheetViewController", isMainPageVisible, "B")
+        && CHas(@"CSCoverSheetViewController", _createStatusBarBackgroundViewIfNeeded, "v")) %init(ClassicLockTop);
     features[@"classicLock"] = @YES;
     int token;
     notify_register_dispatch(OK_NOTIFY_APPLY, &token, dispatch_get_main_queue(), ^(int t) { CLoadPrefs(); });
@@ -404,5 +420,6 @@ void OKClassicLockInit(NSMutableDictionary *features) {
     notify_register_dispatch("com.apple.springboard.hasBlankedScreen", &token, dispatch_get_main_queue(), ^(int t) {
         [cView resetAnimated:NO];
         [cView updateClock];
+        CWake();
     });
 }

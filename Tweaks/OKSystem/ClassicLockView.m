@@ -32,10 +32,8 @@ static UIBezierPath *CLRound(CGRect r, CGFloat radius) {
 
 // Dark glass: the wallpaper shows through, and the upper half is glossy.
 @interface OKClassicBar : UIView
-@property (nonatomic) BOOL covered;
 @end
 @implementation OKClassicBar {
-    UIView *_solid;
     CAGradientLayer *_upper, *_lower;
     CALayer *_dark, *_light, *_shade;
     BOOL _bottom;
@@ -43,10 +41,6 @@ static UIBezierPath *CLRound(CGRect r, CGFloat radius) {
 - (instancetype)initForBottom:(BOOL)bottom {
     if (!(self = [super initWithFrame:CGRectZero])) return nil;
     _bottom = bottom;
-    _solid = [UIView new];
-    _solid.backgroundColor = [UIColor colorWithRed:0.16 green:0.19 blue:0.22 alpha:1];
-    _solid.alpha = 0;
-    [self addSubview:_solid];
     _upper = [CAGradientLayer layer];
     _lower = [CAGradientLayer layer];
     _dark = [CALayer layer];
@@ -76,7 +70,6 @@ static UIBezierPath *CLRound(CGRect r, CGFloat radius) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     CGFloat first = _bottom ? R(2) : R(1), last = _bottom ? H : H - R(1);
-    _solid.frame = rows(0, H);
     CGFloat split = R(_bottom ? 48 : 47.5);
     _upper.frame = rows(first, split);
     _lower.frame = rows(split, last);
@@ -89,11 +82,6 @@ static UIBezierPath *CLRound(CGRect r, CGFloat radius) {
         _shade.frame = rows(H + R(0.35), H + R(2));
     }
     [CATransaction commit];
-}
-- (void)setCovered:(BOOL)covered {
-    if (covered == _covered) return;
-    _covered = covered;
-    [UIView animateWithDuration:0.15 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{ self->_solid.alpha = covered ? 0.97 : 0; } completion:nil];
 }
 @end
 
@@ -187,13 +175,22 @@ static UIBezierPath *CLRound(CGRect r, CGFloat radius) {
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e { return CGRectContainsPoint(CGRectInset(self.bounds, -8, -12), p); }
 @end
 
-// "slide to unlock" in dark grey with a light running through it.
+// "slide to unlock" in dark grey with a light running through it. iOS 6's never stops, but
+// every frame costs iOS the same 6 ms however little moves (measured: twice the work of a
+// still Lock Screen). So: 30 frames a second, two passes, then one now and then. The rests
+// are a timer's, because iOS keeps drawing for as long as an animation lasts, moving or not.
+#define CL_PASS 1.8   // seconds
+#define CL_REST 3.6
 @interface OKClassicShimmer : UIView
 @property (nonatomic) CGFloat size;   // of the font, in iOS 6 points
+@property (nonatomic) BOOL awake;     // it can be seen
 @end
 @implementation OKClassicShimmer {
     CAGradientLayer *_light;
     UILabel *_label;
+    NSTimer *_next;
+    CGSize _laidOut;
+    CGFloat _laidOutSize;
 }
 - (instancetype)initWithFrame:(CGRect)f {
     if (!(self = [super initWithFrame:f])) return nil;
@@ -214,35 +211,47 @@ static UIBezierPath *CLRound(CGRect r, CGFloat radius) {
 }
 - (void)setSize:(CGFloat)size { if (size != _size) { _size = size; [self setNeedsLayout]; } }
 - (CGFloat)scale { return self.bounds.size.height / 28; }
+- (void)setAwake:(BOOL)awake { if (awake != _awake) { _awake = awake; [self run]; } }
 - (void)layoutSubviews {
     [super layoutSubviews];
+    // The Lock Screen lays itself out often: that mustn't start the light over.
+    if (CGSizeEqualToSize(self.bounds.size, _laidOut) && _size == _laidOutSize) return;
+    _laidOut = self.bounds.size;
+    _laidOutSize = _size;
     CGFloat s = [self scale];
     _label.frame = self.bounds;
     _label.font = [UIFont fontWithName:@"HelveticaNeue" size:_size * s];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _light.bounds = CGRectMake(0, 0, 80 * s, self.bounds.size.height);
+    _light.position = CGPointMake(-80 * s, self.bounds.size.height / 2);   // out of sight between passes
     [CATransaction commit];
     [self run];
 }
 - (void)run {
     BOOL still = UIAccessibilityIsReduceMotionEnabled();
     self.backgroundColor = CLWhite(still ? 0.7 : 0.33, 1);
+    [_next invalidate];
+    _next = nil;
     [_light removeAnimationForKey:@"run"];
+    if (!still) [self pass:2];
+}
+- (void)pass:(int)times {
     CGFloat s = [self scale], W = self.bounds.size.width, text = MIN(W, [_label intrinsicContentSize].width);
+    if (!_awake || !self.window || !W) return;
     CGFloat from = (W - text) / 2 - 41 * s;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    _light.position = CGPointMake(-80 * s, self.bounds.size.height / 2);
-    [CATransaction commit];
-    if (still || !self.window || !W) return;
     CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"position.x"];
     a.fromValue = @(from);
     a.toValue = @(from + text + 162 * s);
-    a.duration = 1.8;
-    a.repeatCount = HUGE_VALF;
+    a.duration = CL_PASS;
+    a.repeatCount = times;
+    a.preferredFrameRateRange = CAFrameRateRangeMake(30, 30, 30);
     [_light addAnimation:a forKey:@"run"];
+    __weak typeof(self) weak = self;
+    _next = [NSTimer scheduledTimerWithTimeInterval:times * CL_PASS + CL_REST repeats:NO block:^(NSTimer *t) { [weak pass:1]; }];
+    _next.tolerance = 0.5;
 }
+- (void)dealloc { [_next invalidate]; }
 - (void)didMoveToWindow { [super didMoveToWindow]; [self run]; }
 @end
 
@@ -439,6 +448,9 @@ static UIBezierPath *CLRound(CGRect r, CGFloat radius) {
 
 #pragma mark Layout
 
+- (void)setAwake:(BOOL)awake { _text.awake = awake; }
+- (BOOL)awake { return _text.awake; }
+
 - (void)setShowsCamera:(BOOL)on {
     if (on == _showsCamera) return;
     _showsCamera = on;
@@ -628,13 +640,6 @@ static UIBezierPath *CLRound(CGRect r, CGFloat radius) {
     [_behind removeFromSuperview];
     _behind = _picture = nil;
     _opening = NO;
-}
-
-- (void)setTopCovered:(BOOL)top bottomCovered:(BOOL)bottom {
-    _bottom.covered = bottom;
-    if (top == _top.covered) return;
-    _top.covered = top;
-    [UIView animateWithDuration:0.15 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{ self->_status.backgroundColor = CLWhite(top ? 0.06 : 0, top ? 0.97 : 0.58); } completion:nil];
 }
 
 - (void)slideAway {
