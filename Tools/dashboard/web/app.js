@@ -6,8 +6,8 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 let state, hours = 24, history, timer, mark = null;
 
 class LoggedOut extends Error {}
-async function api(path, body) {
-  const r = await fetch('api/' + path, body ? { method: 'POST', body: JSON.stringify(body) } : {});
+async function api(path, body, signal) {
+  const r = await fetch('api/' + path, body ? { method: 'POST', body: JSON.stringify(body), signal } : { signal });
   if (r.status === 401 && path !== 'login') { showLogin(); throw new LoggedOut(); }
   const text = await r.text();
   if (!r.ok) { let m; try { m = JSON.parse(text).error; } catch {} throw Error(m || 'The iPhone answered with an error.'); }
@@ -22,7 +22,7 @@ $('#ask').addEventListener('click', (e) => { if (e.target.value) $('#ask').close
 
 // ---- Logging in
 
-function showLogin() { clearInterval(timer); stopScreen(); $('#app').hidden = true; $('#login').hidden = false; $('#password').focus(); }
+function showLogin() { clearInterval(timer); stopScreen(); state = null; showControl(); $('#app').hidden = true; $('#login').hidden = false; $('#password').focus(); }
 $('#login').addEventListener('submit', async (e) => {
   e.preventDefault();
   const button = $('#login button'); button.disabled = true; $('#login-error').textContent = '';
@@ -64,7 +64,9 @@ function showState() {
   $('#clients').replaceChildren(!h.known ? none('Turn on Device Controls in Personal Hotspot to see the devices on the hotspot.') : !h.on && !(h.controls && h.clients.length) ? none('Personal Hotspot is off.') : !h.clients.length ? none('No devices connected.')
     : h.controls ? controlled(h.clients) : el('table', {}, el('thead', {}, el('tr', {}, ...['Name', 'Kind', 'Address', 'MAC'].map((t) => el('th', { textContent: t })))),
       el('tbody', {}, ...h.clients.map((c) => el('tr', {}, ...[c.name || 'Unknown device', c.kind || '–', c.ip, c.mac].map((t) => el('td', { textContent: t })))))));
+  showRelay();
   if (!screen.running) screenIdle();
+  showControl();
 }
 
 // With Device Controls: what each device uses, and a button that cuts it off.
@@ -170,6 +172,47 @@ $('#respring').addEventListener('click', async () => {
   try { await api('do', { action: 'respring' }); $('#phone-state').textContent = 'Respringing…'; } catch (x) { $('#phone-state').textContent = x.message; }
 });
 
+// ---- Private Relay
+
+let relayBusy = false;
+function showRelay() {
+  const r = state.relay; if (!r || relayBusy) return;
+  $('#relay-on').checked = r.on; $('#relay-lan').checked = r.lan; $('#relay-lan').disabled = !r.on;
+  $('#relay-state').textContent = !r.on ? 'Off' : r.available == null ? 'Starting…' : r.available ? 'Ready' : "Not available. Is Private Relay on in the iPhone's iCloud settings?";
+  $('#relay-password summary').textContent = r.password ? 'Change password' : 'Choose a password';
+}
+async function setRelay(body) {
+  relayBusy = true; $('#relay-error').textContent = ''; let ok = false;
+  try { await api('relay', body); ok = true; setTimeout(refresh, 3000); } catch (x) { if (!(x instanceof LoggedOut)) $('#relay-error').textContent = x instanceof TypeError ? 'Not saved.' : x.message; }
+  relayBusy = false; await refresh(); return ok;
+}
+$('#relay-on').addEventListener('change', (e) => {
+  if (!e.target.checked || state.relay.password) return setRelay({ on: e.target.checked });
+  e.target.checked = false; $('#relay-password').open = true; $('#relay-new').focus(); $('#relay-error').textContent = 'Choose a password first. Sharing turns on when you save it.';
+});
+$('#relay-lan').addEventListener('change', (e) => setRelay({ lan: e.target.checked }));
+$('#relay-password form').addEventListener('submit', async (e) => {
+  e.preventDefault(); const b = $('button', e.target); b.disabled = true;
+  if (await setRelay({ password: $('#relay-new').value, dashboard: $('#relay-dash').value, ...(state.relay.password ? {} : { on: true }) })) { e.target.reset(); $('#relay-password').open = false; }
+  b.disabled = false;
+});
+async function loadGuide() {
+  // The address this page was opened by is one that reaches the iPhone.
+  const fill = (s) => s.replaceAll('{host}', location.hostname);
+  const copy = (text) => {
+    const b = el('button', { type: 'button', textContent: 'Copy' }), code = el('code', { textContent: text });
+    b.setAttribute('aria-label', 'Copy ' + text);
+    b.addEventListener('click', async () => {   // browsers only have a clipboard on encrypted pages
+      try { await navigator.clipboard.writeText(text); } catch { getSelection().selectAllChildren(code); document.execCommand('copy'); getSelection().removeAllRanges(); }
+      b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1500);
+    });
+    return el('div', { className: 'code' }, code, b);
+  };
+  $('#relay-guide').replaceChildren(...(await api('relay-guide')).flatMap((g) => [el('h3', { textContent: g.title }),
+    ...(g.rows ? [el('dl', {}, ...g.rows.map(([k, v]) => el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: fill(v) }))))] : []),
+    ...g.text.split('\n\n').map((t) => el('p', { textContent: t })), ...(g.code || []).map((c) => copy(fill(c)))]));
+}
+
 // ---- Settings, as the phone's own pages describe them
 
 async function save(item, value, row) {
@@ -217,54 +260,15 @@ async function loadLogs() {
 }
 $('#log').addEventListener('change', loadLog); $('#reload').addEventListener('click', () => loadLogs().catch(() => {}));
 
-// ---- Screen: a 4-byte length and a JPEG per frame; a length of 0 means nothing changed
-
-const screen = { running: false, stop: null };
-function screenIdle(text) {
-  $('#screen').classList.add('idle'); $('#screen-note').hidden = false; $('#screen-bar').hidden = true; $('#watch').hidden = !state?.screen;
-  if (text || !$('#screen-note p').dataset.error) $('#screen-note p').textContent = text || (state?.screen ? 'The iPhone shows a red dot while its screen is viewed.' : 'Screen viewing is off. Turn it on in Settings → OkasiKit → Remote Access on the iPhone.');
-  if (text) $('#screen-note p').dataset.error = 1;
-}
-function stopScreen() { screen.stop?.abort(); }
-async function watch() {
-  const stop = screen.stop = new AbortController(), canvas = $('#screen canvas'), g = canvas.getContext('2d');
-  delete $('#screen-note p').dataset.error; screen.running = true; $('#watch').disabled = true;
-  let problem;
-  try {
-    const r = await fetch('api/screen', { signal: stop.signal });
-    if (r.status === 401) return showLogin();
-    if (!r.ok) throw Error((await r.json()).error);
-    $('#screen').classList.remove('idle'); $('#screen-note').hidden = true; $('#screen-bar').hidden = false;
-    const reader = r.body.getReader(); let chunks = [], have = 0, frames = 0, since = performance.now();
-    const take = async (n) => {   // the next n bytes
-      while (have < n) { const { done, value } = await reader.read(); if (done) throw Error('The connection to the iPhone ended.'); chunks.push(value); have += value.length; }
-      const all = new Uint8Array(have); let at = 0; for (const c of chunks) { all.set(c, at); at += c.length; }
-      chunks = [all.subarray(n)]; have -= n; return all.subarray(0, n);
-    };
-    for (;;) {
-      const h = await take(4), n = new DataView(h.buffer, h.byteOffset, 4).getUint32(0);
-      if (n > 2e7) throw Error("That wasn't a picture.");
-      if (n) {
-        const image = await createImageBitmap(new Blob([await take(n)], { type: 'image/jpeg' }));
-        if (canvas.width !== image.width || canvas.height !== image.height) { canvas.width = image.width; canvas.height = image.height; }
-        g.drawImage(image, 0, 0); image.close(); frames++;
-      }
-      const t = performance.now(); if (t - since >= 1000) { $('#screen-bar span').textContent = frames ? `${Math.round(frames * 1000 / (t - since))} fps` : 'Live'; frames = 0; since = t; }
-    }
-  } catch (x) { if (!stop.signal.aborted) problem = x instanceof TypeError ? "The iPhone isn't answering." : x.message; }
-  finally { stop.abort(); screen.running = false; $('#watch').disabled = false; screenIdle(problem); }
-}
-$('#watch').addEventListener('click', watch); $('#stop').addEventListener('click', stopScreen);
-$('#rotate').addEventListener('click', () => $('#screen').classList.toggle('turned'));
-
 // ----
 
 async function start() {
   state = await api('state');
   $('#login').hidden = true; $('#app').hidden = false; $('#offline').hidden = true;
-  showState(); loadHistory(); loadSettings().catch(() => {}); loadLogs().catch(() => {});
+  showState(); loadHistory(); loadSettings().catch(() => {}); loadGuide().catch(() => {}); loadLogs().catch(() => {});
   clearInterval(timer); let n = 0;
   timer = setInterval(() => { if (document.hidden) return; refresh(); if (++n % 6 === 0) loadHistory(); }, 10000);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('#app').hidden) refresh(); });
-start().catch((x) => { if (!(x instanceof LoggedOut)) { showLogin(); $('#login-error').textContent = "The iPhone isn't answering."; } });
+// Once the other two files are there too.
+document.addEventListener('DOMContentLoaded', () => start().catch((x) => { if (!(x instanceof LoggedOut)) { showLogin(); $('#login-error').textContent = "The iPhone isn't answering."; } }));

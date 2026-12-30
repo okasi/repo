@@ -13,6 +13,17 @@
 	<true/>
 	<key>com.apple.QuartzCore.global-capture</key>
 	<true/>
+	<!-- Remote Control: touches and keys, what's on the screen, opening apps. -->
+	<key>com.apple.private.hid.client.event-dispatch</key>
+	<true/>
+	<key>com.apple.private.hid.client.admin</key>
+	<true/>
+	<key>com.apple.backboard.client</key>
+	<true/>
+	<key>com.apple.accessibility.api</key>
+	<true/>
+	<key>com.apple.springboard.launchapplications</key>
+	<true/>
 	<key>com.apple.security.iokit-user-client-class</key>
 	<array>
 		<string>IOSurfaceRootUserClient</string>

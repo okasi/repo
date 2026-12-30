@@ -8,7 +8,7 @@ export TARGET ARCHS THEOS_PACKAGE_SCHEME
 
 include $(THEOS)/makefiles/common.mk
 
-SUBPROJECTS = Tweaks/OKSystem Tweaks/OKContainers Tweaks/OKApp Tweaks/OKIdentity Tweaks/OKExtensions Tweaks/OKPatches Tweaks/OKSounds Prefs Tools/okctl Tools/dashboard Tools/ios6 Tools/emoji Tools/hotspot Tools/launcher
+SUBPROJECTS = Tweaks/OKSystem Tweaks/OKContainers Tweaks/OKApp Tweaks/OKIdentity Tweaks/OKExtensions Tweaks/OKPatches Tweaks/OKSounds Prefs Tools/okctl Tools/dashboard Tools/relay Tools/ios6 Tools/emoji Tools/hotspot Tools/launcher
 include $(THEOS_MAKE_PATH)/aggregate.mk
 
 HS := vendor/hotspot-vpn-keepalive/phone

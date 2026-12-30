@@ -31,6 +31,7 @@
 #include <unistd.h>
 #import "clients.h"
 #import "../../Shared/OKHotspot.h"
+#import "../../Shared/OKRelay.h"
 
 // SystemConfiguration, which the iOS SDK marks unavailable.
 typedef const struct __SCDynamicStore *SCDynamicStoreRef;
@@ -43,7 +44,7 @@ extern Boolean SCDynamicStoreSetDispatchQueue(SCDynamicStoreRef, dispatch_queue_
 #define FORGET  (90 * 86400)
 #define AWAY    (20 * 60)     // a device without IPv4 is gone after this long without traffic: as the ARP table has it
 #define PIPES   42000         // our pipes are numbered from here
-#define PROXY   1080          // socksd.py
+#define PROXY   1080          // socksd.py; OK_RELAY_PORT is the other one
 #define BRIDGE  "bridge100"
 #define PREFIX  "okd "        // of our rules' labels: "okd <what> <address> <pipe>"
 
@@ -389,7 +390,10 @@ static void HRound(void) {
     }
     NSString *hotspot = @(net);
     if (!hotspot.length) return;
-    BOOL proxy = OKBool(hPrefs, @"hotspotProxy"), shared = OKBool(hPrefs, @"hotspotVPN");
+    NSMutableArray<NSNumber *> *proxies = [NSMutableArray array];   // ports where the phone fetches things for a device
+    if (OKBool(hPrefs, @"hotspotProxy")) [proxies addObject:@PROXY];
+    if (OKBool(hPrefs, @"relayEnabled") && OKBool(hPrefs, @"relayLAN")) [proxies addObject:@OK_RELAY_PORT];
+    BOOL shared = OKBool(hPrefs, @"hotspotVPN");
     for (NSString *mac in main) {
         NSDictionary *rule = rules[mac];
         NSMutableDictionary *u = hUse[mac];
@@ -425,13 +429,13 @@ static void HRound(void) {
         for (NSString *a4 in v4[mac]) {
             HAddress(&count(@"u", 0, AF_INET, a4)->r.dst, AF_INET, hotspot, bits, YES);
             HAddress(&count(@"d", 1, AF_INET, a4)->r.src, AF_INET, hotspot, bits, YES);
-            if (proxy) for (int d = 0; d < 2; d++) {   // the phone fetches it, but the device used it
-                HRule *h = count(d ? @"D" : @"U", d, AF_INET, a4);
+            for (NSNumber *port in proxies) for (int d = 0; d < 2; d++) {   // the phone fetches it, but the device used it
+                HRule *h = count([NSString stringWithFormat:@"%s%@", d ? "D" : "U", port], d, AF_INET, a4);
                 struct pf_rule_addr *a = d ? &h->r.src : &h->r.dst;
                 h->r.proto = IPPROTO_TCP;
                 HAddress(a, AF_INET, own, 32, NO);
                 a->xport.range.op = PF_OP_EQ;
-                a->xport.range.port[0] = htons(PROXY);
+                a->xport.range.port[0] = htons(port.unsignedShortValue);
             }
         }
         for (NSString *a in v6[mac]) {
@@ -462,12 +466,12 @@ static void HRound(void) {
             t->r.flags = TH_SYN;               // new ones only: answers to what this phone asks it still get through
             t->r.flagset = TH_SYN | TH_ACK;
             HAddress(&t->r.dst, AF_INET, own, 32, NO);
-            if (proxy) {   // what it already has open there too
-                HRule *p = stop(@"proxy", AF_INET, a4);
+            for (NSNumber *port in proxies) {   // what it already has open there too
+                HRule *p = stop([@"proxy" stringByAppendingString:port.stringValue], AF_INET, a4);
                 p->r.proto = IPPROTO_TCP;
                 HAddress(&p->r.dst, AF_INET, own, 32, NO);
                 p->r.dst.xport.range.op = PF_OP_EQ;
-                p->r.dst.xport.range.port[0] = htons(PROXY);
+                p->r.dst.xport.range.port[0] = htons(port.unsignedShortValue);
             }
             HRule *n = stop(@"dns", AF_INET, a4);
             n->r.proto = IPPROTO_UDP;

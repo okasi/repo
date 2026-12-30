@@ -52,7 +52,11 @@ static inline NSDictionary *OKDefaults(void) {
         @"dashEnabled": @NO,            // the web dashboard (OKDash.h)
         @"dashPassword": @"",           // not empty: it has a password (OKDashStore); it doesn't start without one
         @"dashScreen": @NO,             // may show the screen
+        @"dashControl": @NO,            // may use the phone: touch, type, read the screen (OKDash.h)
         @"dashLAN": @NO,                // also on the local network, not only through Tailscale
+        @"relayEnabled": @NO,           // other devices use this phone's iCloud Private Relay (OKRelay.h)
+        @"relayPassword": @"",          // like dashPassword
+        @"relayLAN": @NO,
         @"dnsProvider": @"system",      // Private DNS: an id from OKDNS.h
         @"dnsCustom": @"",              // the resolver used when that is "custom"
         @"hideOTABadge": @YES,

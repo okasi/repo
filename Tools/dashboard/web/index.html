@@ -8,6 +8,8 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0b12'/%3E%3Cpath d='M8 10l6 6-6 6' fill='none' stroke='%2367e08b' stroke-width='3'/%3E%3Cpath d='M17 22h8' stroke='%2367e08b' stroke-width='3'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 <script src="app.js" defer></script>
+<script src="screen.js" defer></script>
+<script src="control.js" defer></script>
 </head>
 <body>
 <form id="login" hidden>
@@ -29,8 +31,19 @@
 
   <main>
     <aside aria-label="Screen">
-      <div id="screen"><canvas width="750" height="1334" aria-label="The iPhone's screen"></canvas><div id="screen-note"><p></p><button id="watch" class="main">View screen</button></div></div>
+      <div id="screen"><canvas width="750" height="1334" aria-label="The iPhone's screen"></canvas><div id="screen-note"><p></p><button id="watch" class="main">View screen</button></div><div id="here" hidden></div></div>
       <div id="screen-bar" hidden><span></span><button id="rotate">Rotate</button><button id="stop">Stop</button></div>
+      <div id="control" hidden>
+        <div id="buttons" role="group" aria-label="Buttons"><button data-button="home">Home</button><button data-button="switcher">Apps</button><button data-button="lock">Lock</button><button data-key="delete">Delete</button></div>
+        <form id="typing"><label for="text" class="unseen">Text to type on the iPhone</label><input id="text" placeholder="Type on the iPhone" autocomplete="off" autocapitalize="off" spellcheck="false"><button>Send</button></form>
+        <p id="control-note" role="status"></p>
+        <details id="elements"><summary>What's on the screen</summary><p class="quiet" id="element-note" role="status"></p><div id="element-list"></div></details>
+        <details id="assist"><summary>AI assistant</summary>
+          <div class="item"><label for="assistant">Let an assistant in this browser use the iPhone</label><input type="checkbox" id="assistant"></div>
+          <p class="quiet">It can then see, tap and type everything you can. What it reads on the screen can come from strangers and try to mislead it, so stay with it.</p>
+          <p id="assistant-note" class="quiet" role="status"></p><ol id="assistant-log"></ol>
+        </details>
+      </div>
     </aside>
 
     <div id="cards">
@@ -60,6 +73,22 @@
       <section id="hotspot">
         <h2>Hotspot devices</h2>
         <div id="clients"></div>
+      </section>
+
+      <section id="relay">
+        <div class="head"><h2>Private Relay</h2><p id="relay-state" class="quiet" role="status"></p></div>
+        <p class="quiet">Lets your other devices browse through this iPhone's iCloud Private Relay, so websites see a relay's address instead of yours.</p>
+        <div class="item"><label for="relay-on">Share Private Relay</label><input type="checkbox" id="relay-on"></div>
+        <div class="item"><label for="relay-lan">Also on Local Network</label><input type="checkbox" id="relay-lan"></div>
+        <details id="relay-password"><summary></summary>
+          <form>
+            <label for="relay-new">New password for other devices</label><input id="relay-new" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+            <label for="relay-dash">Dashboard password, to confirm it's you</label><input id="relay-dash" type="password" autocomplete="current-password" required>
+            <button class="main">Save password</button>
+          </form>
+        </details>
+        <details><summary>How to connect</summary><div id="relay-guide"></div></details>
+        <p id="relay-error" role="alert"></p>
       </section>
 
       <section id="settings">

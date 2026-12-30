@@ -41,7 +41,7 @@ killall mediaserverd 2>/dev/null   # for iOS 6 Sounds; what is playing stops for
 killall -9 duetexpertd 2>/dev/null   # ignores a plain killall; at its start it clears the old notification text
 killall -9 itunesstored 2>/dev/null   # ignores a plain killall
 launchctl kickstart -k system/com.apple.dasd >/dev/null 2>&1   # ignores killall
-# Native hotspot daemons, the web dashboard and containers' VPNs and proxies: launchd (KeepAlive) starts the updated binaries again within seconds
-killall hsguard pftun hsdevices okasikit-dashboard 2>/dev/null
+# Native hotspot daemons, the web dashboard, the Private Relay proxy and containers' VPNs and proxies: launchd (KeepAlive) starts the updated binaries again within seconds
+killall hsguard pftun hsdevices okasikit-dashboard okasikit-relay 2>/dev/null
 "$LC" kickstart -k system/com.okasi.okasikit.net >/dev/null 2>&1
 exit 0

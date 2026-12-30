@@ -14,7 +14,8 @@
 #import "../Shared/OKLook.h"
 #import "../Shared/OKEmoji.h"
 #import "../Shared/OKDNS.h"
-#import "../Shared/OKDash.h"
+#import "../Shared/OKRelay.h"
+#import "OKRelayGuideController.h"
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <net/if.h>
@@ -455,10 +456,13 @@ static long OKLimitStep(float v) { return MIN(100, MAX(50, lroundf(v / 5) * 5));
         i = [specs indexOfObjectPassingTest:^BOOL(PSSpecifier *s, NSUInteger idx, BOOL *stop) { return [[s propertyForKey:@"key"] isEqual:@"dashEnabled"]; }];
         rows = [self dashRows];
         if (i != NSNotFound) [specs insertObjects:rows atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(i + 1, rows.count)]];
+        i = [specs indexOfObjectPassingTest:^BOOL(PSSpecifier *s, NSUInteger idx, BOOL *stop) { return [[s propertyForKey:@"key"] isEqual:@"relayEnabled"]; }];
+        rows = [self relayRows];
+        if (i != NSNotFound) [specs insertObjects:rows atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(i + 1, rows.count)]];
         [specs addObjectsFromArray:[self hotspotDeviceRows]];
     }
     // Controls that only matter while their master switch is on.
-    NSDictionary *deps = @{ @"hotspotAskNew": @"hotspotDevices", @"tailscaleShareHotspot": @"tailscaleEnabled", @"dashScreen": @"dashEnabled", @"dashLAN": @"dashEnabled", @"chargeLimit": @"chargeLimitEnabled", @"bannerTintStrength": @"bannerTint", @"bannerBorder": @"bannerTint", @"classicWaves": @"classicPopups" };
+    NSDictionary *deps = @{ @"hotspotAskNew": @"hotspotDevices", @"tailscaleShareHotspot": @"tailscaleEnabled", @"dashScreen": @"dashEnabled", @"dashControl": @"dashEnabled", @"dashLAN": @"dashEnabled", @"relayLAN": @"relayEnabled", @"chargeLimit": @"chargeLimitEnabled", @"bannerTintStrength": @"bannerTint", @"bannerBorder": @"bannerTint", @"classicWaves": @"classicPopups" };
     NSDictionary *prefs = OKReadPrefs();
     for (PSSpecifier *s in specs) {
         NSString *master = deps[[s propertyForKey:@"key"] ?: @""];
@@ -940,7 +944,7 @@ static NSString *OKTSStateText(NSString *st) {
 
 #pragma mark Web dashboard
 
-static NSString *OKAddress(const char *interface) {
+NSString *OKAddress(const char *interface) {
     struct ifaddrs *all, *i;
     NSString *ip = nil;
     if (getifaddrs(&all) != 0) return nil;
@@ -951,50 +955,75 @@ static NSString *OKAddress(const char *interface) {
     return ip;
 }
 
-- (BOOL)dashHasPassword {
-    NSString *p = OKReadPrefs()[@"dashPassword"];
+- (BOOL)hasPassword:(NSString *)key {
+    NSString *p = OKReadPrefs()[key];
     return [p isKindOfClass:NSString.class] && p.length;
 }
 
-- (NSArray *)dashRows {
-    NSDictionary *p = OKReadPrefs();
-    if (!OKBool(p, @"dashEnabled")) return @[];
+// Where to reach a server of ours: a row to share per address. The one for the cable always works.
+- (NSArray *)addressRows:(NSString *)scheme port:(int)port lan:(BOOL)lan {
     NSMutableArray *rows = [NSMutableArray array];
     void (^address)(NSString *, NSString *) = ^(NSString *host, NSString *where) {
-        NSString *url = [NSString stringWithFormat:@"http://%@:%d", host, OK_DASH_PORT];
+        NSString *url = [NSString stringWithFormat:@"%@://%@:%d", scheme, host, port];
         PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:url target:self set:nil get:nil detail:nil cell:PSStaticTextCell edit:nil];
         [s setProperty:OKDeviceCell.class forKey:@"cellClass"];
         [s setProperty:where forKey:@"okSubtitle"];
         [s setProperty:url forKey:@"okShare"];
         [rows addObject:s];
     };
-    if ([self dashHasPassword]) {
-        NSDictionary *t = [NSDictionary dictionaryWithContentsOfFile:OK_TAILSCALE_PATH];
-        if (OKBool(p, @"tailscaleEnabled") && [t[@"state"] isEqual:@"Running"] && [t[@"ip"] length]) address(t[@"ip"], @"Through Tailscale");
-        if (OKBool(p, @"dashLAN")) {
-            NSString *wifi = OKAddress("en0"), *hotspot = OKAddress("bridge100");
-            if (wifi) address(wifi, @"On this Wi-Fi network");
-            if (hotspot) address(hotspot, @"On this iPhone's hotspot");
-        }
-        if (!rows.count) [rows addObject:[self valueRow:@"Address" value:OKBool(p, @"dashLAN") ? @"No Network" : @"Needs Tailscale"]];
+    NSDictionary *t = [NSDictionary dictionaryWithContentsOfFile:OK_TAILSCALE_PATH];
+    if (OKBool(OKReadPrefs(), @"tailscaleEnabled") && [t[@"state"] isEqual:@"Running"] && [t[@"ip"] length]) address(t[@"ip"], @"Through Tailscale");
+    if (lan) {
+        NSString *wifi = OKAddress("en0"), *hotspot = OKAddress("bridge100");
+        if (wifi) address(wifi, @"On this Wi-Fi network");
+        if (hotspot) address(hotspot, @"On this iPhone's hotspot");
     }
-    [rows addObject:[self buttonRow:[self dashHasPassword] ? @"Change Password…" : @"Set Password…" action:@selector(dashSetPassword)]];
+    if (lan && !OKAddress("en0") && !OKAddress("bridge100")) [rows addObject:[self valueRow:@"Local Network" value:@"Not Connected"]];
+    address(@"127.0.0.1", @"On a computer connected with a USB cable");
     return rows;
 }
 
-- (void)dashSetPassword { [self dashAskPassword:NO]; }
+- (NSArray *)dashRows {
+    NSDictionary *p = OKReadPrefs();
+    if (!OKBool(p, @"dashEnabled")) return @[];
+    BOOL has = [self hasPassword:@"dashPassword"];
+    NSArray *rows = has ? [self addressRows:@"http" port:OK_DASH_PORT lan:OKBool(p, @"dashLAN")] : @[];
+    return [rows arrayByAddingObject:[self buttonRow:has ? @"Change Password…" : @"Set Password…" action:@selector(dashSetPassword)]];
+}
 
-- (void)dashAskPassword:(BOOL)turnOn {
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Dashboard Password"
-        message:[NSString stringWithFormat:@"At least %d characters. Browsers that are logged in now have to log in again.", OK_DASH_MIN_PASSWORD] preferredStyle:UIAlertControllerStyleAlert];
-    if (turnOn) a.message = [NSString stringWithFormat:@"Choose what to log in with, at least %d characters.", OK_DASH_MIN_PASSWORD];
+- (NSArray *)relayRows {
+    NSDictionary *p = OKReadPrefs();
+    PSSpecifier *guide = [PSSpecifier preferenceSpecifierNamed:@"How to Connect" target:self set:nil get:nil detail:OKRelayGuideController.class cell:PSLinkCell edit:nil];
+    guide.identifier = @"relayGuide";
+    if (!OKBool(p, @"relayEnabled")) return @[ guide ];
+    BOOL has = [self hasPassword:@"relayPassword"];
+    NSMutableArray *rows = [NSMutableArray array];
+    if (has) {
+        NSNumber *is = [NSDictionary dictionaryWithContentsOfFile:OK_RELAY_PATH][@"available"];
+        [rows addObject:[self valueRow:@"Private Relay" value:!is ? @"Starting…" : is.boolValue ? @"Available" : @"Not Available"]];
+        [rows addObjectsFromArray:[self addressRows:@"socks5h" port:OK_RELAY_PORT lan:OKBool(p, @"relayLAN")]];
+    }
+    [rows addObject:[self buttonRow:has ? @"Change Password…" : @"Set Password…" action:@selector(relaySetPassword)]];
+    [rows addObject:guide];
+    return rows;
+}
+
+- (void)dashSetPassword { [self askPassword:@"dash" turnOn:NO]; }
+- (void)relaySetPassword { [self askPassword:@"relay" turnOn:NO]; }
+
+- (void)askPassword:(NSString *)what turnOn:(BOOL)turnOn {   // "dash" or "relay"
+    BOOL relay = [what isEqual:@"relay"];
+    NSString *key = [what stringByAppendingString:@"Password"], *enabled = [what stringByAppendingString:@"Enabled"];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:relay ? @"Private Relay Password" : @"Dashboard Password"
+        message:[NSString stringWithFormat:relay ? @"At least %d characters. Devices that use the old one are disconnected." : @"At least %d characters. Browsers that are logged in now have to log in again.", OK_DASH_MIN_PASSWORD] preferredStyle:UIAlertControllerStyleAlert];
+    if (turnOn) a.message = [NSString stringWithFormat:relay ? @"Choose what other devices log in with, at least %d characters. They can use any user name." : @"Choose what to log in with, at least %d characters.", OK_DASH_MIN_PASSWORD];
     __weak UIAlertController *wa = a;
     __weak typeof(self) weakSelf = self;
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { [weakSelf reloadSpecifiers]; }]];
     UIAlertAction *ok = [UIAlertAction actionWithTitle:@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         NSString *hash = OKDashHash(wa.textFields.firstObject.text ?: @"", nil);
-        NSString *is = hash ? OKDashStore(hash) : nil;
-        if (is) [weakSelf save:turnOn ? @{ @"dashPassword": is, @"dashEnabled": @YES } : @{ @"dashPassword": is }];
+        NSString *is = hash ? OKPasswordStore(relay ? OK_RELAY_PASSWORD_PATH : OK_DASH_PASSWORD_PATH, hash) : nil;
+        if (is) [weakSelf save:turnOn ? @{ key: is, enabled: @YES } : @{ key: is }];
         [weakSelf reloadSpecifiers];
         if (is) return;
         UIAlertController *no = [UIAlertController alertControllerWithTitle:@"Couldn't Save" message:@"The password wasn't changed." preferredStyle:UIAlertControllerStyleAlert];
@@ -1231,7 +1260,8 @@ static NSString *OKAddress(const char *interface) {
     // While the finger is on the Stop At slider, only show the value; it's
     // saved once, on release (okLimitReleased:).
     if ([key isEqual:@"chargeLimit"] && _limitSlider.isTracking) { [self okShowLimit:OKLimitStep([value floatValue])]; return; }
-    if ([key isEqual:@"dashEnabled"] && [value boolValue] && ![self dashHasPassword]) { [self dashAskPassword:YES]; return; }   // on once there is one
+    if ([key isEqual:@"dashEnabled"] && [value boolValue] && ![self hasPassword:@"dashPassword"]) { [self askPassword:@"dash" turnOn:YES]; return; }   // on once there is one
+    if ([key isEqual:@"relayEnabled"] && [value boolValue] && ![self hasPassword:@"relayPassword"]) { [self askPassword:@"relay" turnOn:YES]; return; }
     if ([key isEqual:@"containersEnabled"] && ![value boolValue] && !_unlocking && [self anyLocked]) {   // it would open them
         OKAuthenticate(@"Turn off Containers, and the locks with them", ^(BOOL ok) {
             self->_unlocking = YES;
@@ -1246,7 +1276,9 @@ static NSString *OKAddress(const char *interface) {
     if ([key isEqual:@"newEmoji"]) _emojiBusy = [value boolValue] && !OKEmojiReady();
     [super setPreferenceValue:value specifier:specifier];
     if ([key isEqual:@"newEmoji"]) [self reloadAround:key];
-    if ([@[ @"tailscaleEnabled", @"dashEnabled", @"dashLAN", @"hotspotDevices" ] containsObject:key]) [self reloadSpecifiers];
+    if ([@[ @"tailscaleEnabled", @"dashEnabled", @"dashLAN", @"relayEnabled", @"relayLAN", @"hotspotDevices" ] containsObject:key]) [self reloadSpecifiers];
+    if ([key isEqual:@"relayEnabled"])   // the proxy says whether the relay is there
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self reloadSpecifiers]; });
     if ([key isEqual:@"dnsCustom"]) { _dnsBusy = YES; [self dnsCheck]; [self reloadSpecifiers]; }   // the check also answers when nothing changed
     if ([key isEqual:@"perfEnabled"] || [key isEqual:@"chargeLimitEnabled"] || [key isEqual:@"bannerTint"] || [key isEqual:@"classicPopups"] || [key isEqual:@"themingEnabled"]) [self reloadSpecifiers];
     if ([key isEqual:@"chargeLimit"]) {

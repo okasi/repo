@@ -20,6 +20,8 @@ UIColor *OKHex(UInt32 rgb);
 UIImage *OKTile(NSString *symbol, UIColor *top, UIColor *bottom, CGFloat size);
 
 void OKRespring(void);
+// This iPhone's IPv4 address on an interface ("en0" is Wi-Fi, "bridge100" the hotspot), nil without one.
+NSString *OKAddress(const char *interface);
 
 // Base for every page: writes settings so the rest of the kit sees them.
 @interface OKListController : PSListController

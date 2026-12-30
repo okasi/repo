@@ -1,4 +1,4 @@
-// The red dot at the top of the screen while the web dashboard shows it to someone.
+// The red dot at the top of the screen while the web dashboard shows it to someone, or someone uses the iPhone through it.
 #import <UIKit/UIKit.h>
 #import <notify.h>
 #import <objc/message.h>

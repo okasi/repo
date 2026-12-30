@@ -46,7 +46,9 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Battery history, hotspot devices, Private DNS, settings and logs of this iPhone in a web browser, protected by a password you choose. Open the address on any device in your tailnet.</string>
+			<string>Battery history, hotspot devices, Private DNS, settings and logs of this iPhone in a web browser, protected by a password you choose. Tap an address to send it to another device.
+
+For the USB address, run “iproxy 8484:8484” on the computer (on a Mac: brew install libusbmuxd) and leave it running.</string>
 			<key>label</key>
 			<string>Web Dashboard</string>
 		</dict>
@@ -66,7 +68,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Shows this iPhone's screen in the dashboard, live. It can only be watched, not controlled. A red dot at the top of the screen shows that someone is watching.</string>
+			<string>Shows this iPhone's screen in the dashboard, live. A red dot at the top of the screen shows that someone is watching.</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -84,7 +86,25 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Off: the dashboard opens only through Tailscale. On: also from devices on the same Wi-Fi and on this iPhone's hotspot. That connection isn't encrypted, so others on the network could read along, the password included. Use it only on networks you trust.</string>
+			<string>Whoever logs in to the dashboard can also touch, type, open apps and read what's on the screen, as if they held this iPhone. Includes Screen Viewing. An AI assistant in the browser can do the same if you allow it there. Choose a strong password, and turn this off when you don't need it. The red dot also shows while the iPhone is used this way.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>dashControl</string>
+			<key>label</key>
+			<string>Remote Control</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Off: the dashboard opens only through Tailscale, or a USB cable. On: also from devices on the same Wi-Fi and on this iPhone's hotspot. That connection isn't encrypted, so others on the network could read along, the password included. Use it only on networks you trust.</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -95,6 +115,44 @@
 			<string>com.okasi.okasikit</string>
 			<key>key</key>
 			<string>dashLAN</string>
+			<key>label</key>
+			<string>Also on Local Network</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Other devices can browse through this iPhone’s iCloud Private Relay, as a SOCKS5 or HTTP proxy with a password you choose. Needs iCloud+ with Private Relay turned on. What can’t go through the relay is refused, so websites never see this iPhone’s own address. Apple’s terms don’t allow automated access to iCloud services, and the relay is tied to your Apple Account: heavy use or scraping can cost you access.</string>
+			<key>label</key>
+			<string>Private Relay</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>relayEnabled</string>
+			<key>label</key>
+			<string>Share Private Relay</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Off: only through Tailscale, or a USB cable. On: also from devices on the same Wi-Fi and on this iPhone’s hotspot. The password isn’t encrypted on the way, so use it only on networks you trust.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>relayLAN</string>
 			<key>label</key>
 			<string>Also on Local Network</string>
 		</dict>

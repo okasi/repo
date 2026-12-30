@@ -14,6 +14,11 @@ static int OKScreenSide(CFStringRef key) {
     return [v respondsToSelector:@selector(intValue)] ? [v intValue] : 0;
 }
 
+CGSize OKScreenSize(void) {
+    int w = OKScreenSide(CFSTR("main-screen-width")), h = OKScreenSide(CFSTR("main-screen-height"));
+    return w < 1 || h < 1 ? CGSizeZero : CGSizeMake(MIN(w, h), MAX(w, h));
+}
+
 @implementation OKScreen {
     void (*_render)(mach_port_t, CFStringRef, IOSurfaceRef, int, int);
     IOSurfaceRef _surface;
@@ -25,9 +30,9 @@ static int OKScreenSide(CFStringRef key) {
     if (!(self = [super init])) return nil;
     dlopen("/System/Library/Frameworks/QuartzCore.framework/QuartzCore", RTLD_NOW);
     _render = dlsym(RTLD_DEFAULT, "CARenderServerRenderDisplay");
-    int w = OKScreenSide(CFSTR("main-screen-width")), h = OKScreenSide(CFSTR("main-screen-height"));
-    if (!_render || w < 1 || h < 1) return self;
-    if (w > h) { int t = w; w = h; h = t; }
+    CGSize size = OKScreenSize();
+    int w = (int)size.width, h = (int)size.height;
+    if (!_render || w < 1) return self;
     _surface = IOSurfaceCreate((__bridge CFDictionaryRef)@{ (id)kIOSurfaceWidth: @(w), (id)kIOSurfaceHeight: @(h),
                                                             (id)kIOSurfaceBytesPerElement: @4, (id)kIOSurfacePixelFormat: @((uint32_t)'BGRA') });
     if (!_surface) return self;

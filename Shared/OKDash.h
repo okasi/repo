@@ -8,8 +8,11 @@
 
 #define OK_DASH_PORT 8484
 #define OK_DASH_MIN_PASSWORD 8
-// Its notify state is how many browsers are watching the screen.
+// Its notify state is how many are watching the screen or using it.
 #define OK_NOTIFY_VIEWERS "com.okasi.okasikit/screen-viewers"
+
+// There while the dashboard has iOS's application accessibility turned on; who finds it turns that off.
+#define OK_DASH_AX_PATH "/var/jb/var/mobile/Library/OkasiKit/dash-accessibility"
 
 static inline NSString *OKDashHex(const uint8_t *b, size_t n) {
     NSMutableString *s = [NSMutableString stringWithCapacity:n * 2];
@@ -20,22 +23,24 @@ static inline NSString *OKDashHex(const uint8_t *b, size_t n) {
 // What OKDashHash gives. Apps can read everything OkasiKit keeps under /var/jb, but not this folder; the setting
 // `dashPassword` only says that there is one, with a new value each time it changes.
 #define OK_DASH_PASSWORD_PATH "/var/mobile/Library/Preferences/com.okasi.okasikit.dash"
-static inline NSString *OKDashStored(void) {
-    return [NSString stringWithContentsOfFile:@OK_DASH_PASSWORD_PATH encoding:NSUTF8StringEncoding error:nil] ?: @"";
+static inline NSString *OKPasswordRead(const char *path) {
+    return [NSString stringWithContentsOfFile:@(path) encoding:NSUTF8StringEncoding error:nil] ?: @"";
 }
+static inline NSString *OKDashStored(void) { return OKPasswordRead(OK_DASH_PASSWORD_PATH); }
 // Returns the new value for the setting, nil if it couldn't be saved. No hash: no password.
-static inline NSString *OKDashStore(NSString *hash) {
-    if (!hash.length) { unlink(OK_DASH_PASSWORD_PATH); return @""; }
-    const char *tmp = OK_DASH_PASSWORD_PATH ".new";
+static inline NSString *OKPasswordStore(const char *path, NSString *hash) {
+    if (!hash.length) { unlink(path); return @""; }
+    const char *tmp = [@(path) stringByAppendingString:@".new"].fileSystemRepresentation;
     unlink(tmp);
     int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL, 0600);
     if (fd < 0) return nil;
     size_t n = strlen(hash.UTF8String);
     BOOL ok = write(fd, hash.UTF8String, n) == (ssize_t)n && (getuid() != 0 || fchown(fd, 501, 501) == 0);
     close(fd);
-    if (!ok || rename(tmp, OK_DASH_PASSWORD_PATH) != 0) { unlink(tmp); return nil; }
+    if (!ok || rename(tmp, path) != 0) { unlink(tmp); return nil; }
     return NSUUID.UUID.UUIDString;
 }
+static inline NSString *OKDashStore(NSString *hash) { return OKPasswordStore(OK_DASH_PASSWORD_PATH, hash); }
 
 // Only this is stored, never the password: "<salt>$<PBKDF2-SHA256>".
 static inline NSString *OKDashHash(NSString *password, NSString *salt) {

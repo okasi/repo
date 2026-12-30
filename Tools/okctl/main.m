@@ -6,7 +6,7 @@
 //
 //   - charge limit (pauses charging at a level) and Clean Up
 //   - Remote Access: runs tailscaled and keeps its name and hotspot route in step;
-//     runs the web dashboard (Tools/dashboard)
+//     runs the web dashboard (Tools/dashboard) and the Private Relay proxy (Tools/relay)
 //
 //   - Private DNS (dns.m) and battery history (history.m)
 //
@@ -48,7 +48,7 @@
 #import "../../Shared/OKSounds.h"
 #import "../../Shared/OKLook.h"
 #import "../../Shared/OKEmoji.h"
-#import "../../Shared/OKDash.h"
+#import "../../Shared/OKRelay.h"
 #import "../hotspot/clients.h"
 #import "../../Shared/OKHotspot.h"
 
@@ -583,12 +583,24 @@ static void OKApplyDash(NSDictionary *prefs, BOOL teardown) {
     BOOL on = !teardown && OKBool(prefs, @"dashEnabled") && pw.length && [[NSFileManager defaultManager] isExecutableFileAtPath:bin];
     OKTrimLog(log);
     OKEnsureDaemon(label, on ? OKDaemonPlist(label, @[ JB("/usr/libexec/okctl"), @"exec", @"150", bin, OKBool(prefs, @"dashLAN") ? @"lan" : @"local" ], log, nil) : nil);
+    if (!on && access(OK_DASH_AX_PATH, F_OK) == 0) OKRun(@[ bin, @"reset" ]);   // it was killed before it could
     int token;
     if (on || notify_register_check(OK_NOTIFY_VIEWERS, &token) != NOTIFY_STATUS_OK) return;
     // Nobody is watching any more: SpringBoard's red dot goes by this.
     uint64_t n = 0;
     if (notify_get_state(token, &n) == NOTIFY_STATUS_OK && n) { notify_set_state(token, 0); notify_post(OK_NOTIFY_VIEWERS); }
     notify_cancel(token);
+}
+
+#pragma mark - Share Private Relay
+
+static void OKApplyRelay(NSDictionary *prefs, BOOL teardown) {
+    NSString *bin = JB("/usr/libexec/okasikit-relay"), *log = JB("/var/log/relay.log"), *label = @"com.okasi.okasikit.relay";
+    NSString *pw = [prefs[@"relayPassword"] isKindOfClass:NSString.class] ? prefs[@"relayPassword"] : @"";
+    BOOL on = !teardown && OKBool(prefs, @"relayEnabled") && pw.length && [[NSFileManager defaultManager] isExecutableFileAtPath:bin];
+    OKTrimLog(log);
+    OKEnsureDaemon(label, on ? OKDaemonPlist(label, @[ JB("/usr/libexec/okctl"), @"exec", @"150", bin, OKBool(prefs, @"relayLAN") ? @"lan" : @"local" ], log, nil) : nil);
+    if (!on) unlink(OK_RELAY_PATH.fileSystemRepresentation);
 }
 
 #pragma mark - System services
@@ -1398,6 +1410,7 @@ static void OKApply(BOOL teardown) {
     OKApplyHotspot(prefs, teardown);
     OKApplyTailscale(prefs, teardown);
     OKApplyDash(prefs, teardown);
+    OKApplyRelay(prefs, teardown);
     if (gDaemon || teardown) { OKApplyIOS6(prefs, teardown); OKApplySounds(prefs, teardown); OKApplyLook(prefs, teardown); OKApplyEmoji(prefs, teardown); }
     if (teardown || (gDaemon && !OKBool(prefs, @"fasterStarts"))) OKStartsForget();
     if (teardown) {
@@ -1521,16 +1534,17 @@ static int OKSetCLI(int argc, char *argv[]) {
     else if ([raw rangeOfString:@"^-?[0-9]*\\.[0-9]+$" options:NSRegularExpressionSearch].location != NSNotFound) val = @(raw.doubleValue);
     else val = raw;
     if (!OKDefaults()[key]) fprintf(stderr, "warning: %s is not a known setting\n", argv[2]);
-    if ([key isEqual:@"dashPassword"]) {
+    BOOL password = [key isEqual:@"dashPassword"] || [key isEqual:@"relayPassword"];
+    if (password) {
         if ([val description].length && [val description].length < OK_DASH_MIN_PASSWORD) { fprintf(stderr, "the password needs at least %d characters\n", OK_DASH_MIN_PASSWORD); return 1; }
-        val = OKDashStore([val description].length ? OKDashHash([val description], nil) : nil);   // only a hash is kept
+        val = OKPasswordStore([key isEqual:@"relayPassword"] ? OK_RELAY_PASSWORD_PATH : OK_DASH_PASSWORD_PATH, [val description].length ? OKDashHash([val description], nil) : nil);   // only a hash is kept
         if (!val) { fprintf(stderr, "couldn't save the password\n"); return 1; }
     }
     CFPreferencesSetValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)val, (__bridge CFStringRef)OK_DOMAIN, CFSTR("mobile"), kCFPreferencesAnyHost);
     CFPreferencesSynchronize((__bridge CFStringRef)OK_DOMAIN, CFSTR("mobile"), kCFPreferencesAnyHost);
     if (!OKWriteSetting(key, val)) { fprintf(stderr, "could not write %s\n", OK_SETTINGS_PATH.UTF8String); return 1; }
     notify_post(OK_NOTIFY_APPLY);
-    printf("%s = %s\n", argv[2], [key isEqual:@"dashPassword"] ? "(saved)" : [val description].UTF8String);
+    printf("%s = %s\n", argv[2], password ? "(saved)" : [val description].UTF8String);
     return 0;
 }
 
@@ -1617,7 +1631,7 @@ int main(int argc, char *argv[]) {
         if ([cmd isEqual:@"status"]) {
             // People send this along with bug reports.
             NSMutableDictionary *p = [OKReadPrefs() mutableCopy];
-            if ([p[@"dashPassword"] length]) p[@"dashPassword"] = @"(set)";
+            for (NSString *k in @[ @"dashPassword", @"relayPassword" ]) if ([p[k] length]) p[k] = @"(set)";
             printf("prefs: %s\ncontainers: %s\nunloaded: %s\n", p.description.UTF8String,
                    OKContainersLoad().description.UTF8String, [NSDictionary dictionaryWithContentsOfFile:UNLOADED_PATH].description.UTF8String);
             return 0;

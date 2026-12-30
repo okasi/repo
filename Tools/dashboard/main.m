@@ -6,7 +6,7 @@
 // entitlements: it reads the files okctl writes for the Settings pane, and
 // changes settings the way the pane does.
 //
-// usage: okasikit-dashboard local|lan [port]
+// usage: okasikit-dashboard local|lan [port], or reset (puts back what a crashed one left changed)
 #import <Foundation/Foundation.h>
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -22,10 +22,13 @@
 #include <sys/sysctl.h>
 #include <sys/utsname.h>
 #include "../../Shared/OKPrefs.h"
-#include "../../Shared/OKDash.h"
+#include "../../Shared/OKRelay.h"
 #include "../../Shared/OKDNS.h"
 #include "../../Shared/OKHistory.h"
 #import "screen.h"
+#import "control.h"
+#include "pause.h"
+#import "video.h"
 #import "../../Shared/OKHotspot.h"
 
 extern char **environ;
@@ -38,6 +41,8 @@ extern char **environ;
 #define MAX_PER_PEER 16           // so that one can't keep the others out
 #define HEAD_TIME 6               // seconds for a whole request to arrive
 #define MAX_VIEWERS 2
+#define MAX_CONTROLS 4
+#define IN_USE 60                 // seconds after the last request that count as using the iPhone
 
 static void DLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1, 2);
 static void DLog(NSString *fmt, ...) {
@@ -55,7 +60,7 @@ static void DLog(NSString *fmt, ...) {
 
 
 @interface DRequest : NSObject
-@property NSString *method, *path, *host, *origin, *cookie, *peer;
+@property NSString *method, *path, *host, *origin, *cookie, *peer, *socketKey;
 @property NSDictionary<NSString *, NSString *> *query;
 @property NSData *body;
 @property NSUInteger length;
@@ -79,10 +84,10 @@ static BOOL DSend(int fd, const void *p, size_t n) {
 
 static BOOL DHead(int fd, int code, NSString *type, long long length, NSString *extra) {
     NSString *reason = @{ @200: @"OK", @204: @"No Content", @400: @"Bad Request", @401: @"Unauthorized", @403: @"Forbidden", @404: @"Not Found",
-                          @405: @"Method Not Allowed", @413: @"Too Large", @429: @"Too Many Requests", @500: @"Error", @503: @"Unavailable" }[@(code)] ?: @"Error";
+                          @405: @"Method Not Allowed", @413: @"Too Large", @429: @"Too Many Requests", @500: @"Error", @501: @"Not Implemented", @503: @"Unavailable" }[@(code)] ?: @"Error";
     NSMutableString *h = [NSMutableString stringWithFormat:@"HTTP/1.1 %d %@\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
                           "X-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\n"
-                          "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\n"
+                          "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src blob:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\n"
                           "Content-Type: %@\r\n", code, reason, type];
     if (length >= 0) [h appendFormat:@"Content-Length: %lld\r\n", length];
     [h appendFormat:@"%@\r\n", extra ?: @""];
@@ -135,6 +140,7 @@ static DRequest *DRead(int fd) {
         if ([k isEqual:@"host"]) r.host = v;
         else if ([k isEqual:@"origin"]) r.origin = v;
         else if ([k isEqual:@"cookie"]) r.cookie = v;
+        else if ([k isEqual:@"sec-websocket-key"]) r.socketKey = v;
         else if ([k isEqual:@"content-length"]) r.length = (NSUInteger)MAX(0, v.longLongValue);
         else if ([k isEqual:@"transfer-encoding"]) return nil;
     }
@@ -155,7 +161,8 @@ static DRequest *DRead(int fd) {
 static NSMutableDictionary<NSString *, NSDate *> *gSessions;   // cookie: valid until
 static NSString *gPassword;       // the stored hash
 static NSString *gPasswordIs;     // the setting that says which one
-static BOOL gScreenAllowed;
+static BOOL gScreenAllowed, gControlAllowed;
+static NSMutableDictionary<NSNumber *, NSString *> *gControls;   // open control sockets: their session
 // Wrong passwords per address, so that one who guesses doesn't lock the others out. Everything through
 // Tailscale counts as one: tailscaled passes it on from this phone's own address.
 @interface DTries : NSObject
@@ -178,30 +185,35 @@ static NSString *DSession(DRequest *r) {
     return nil;
 }
 
-static void DLogin(int fd, DRequest *r) {
-    NSString *password = r.json[@"password"];
-    if (![password isKindOfClass:NSString.class] || password.length > 256) { DError(fd, 400, @"No password."); return; }
+// Is this the dashboard's password? Answers the request itself if not, a wrong one with `wrong`.
+static BOOL DCheckPassword(int fd, NSString *password, NSString *peer, int wrong) {
+    if (![password isKindOfClass:NSString.class] || password.length > 256) { DError(fd, 400, @"No password."); return NO; }
     BOOL ok = NO;
     // One try at a time, and after five wrong ones a growing pause.
     @synchronized (gLock) {
         CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
         for (NSString *k in gTries.allKeys) if (now - gTries[k].last > 2 * 3600) [gTries removeObjectForKey:k];   // forgotten
-        DTries *t = gTries[r.peer];
+        DTries *t = gTries[peer];
         double wait = t.until - now;
-        if (wait > 0) { DError(fd, 429, [NSString stringWithFormat:@"Too many wrong passwords. Try again in %.0f seconds.", ceil(wait)]); return; }
+        if (wait > 0) { DError(fd, 429, [NSString stringWithFormat:@"Too many wrong passwords. Try again in %.0f seconds.", ceil(wait)]); return NO; }
         ok = OKDashCheck(password, gPassword);
-        if (ok) [gTries removeObjectForKey:r.peer];
+        if (ok) [gTries removeObjectForKey:peer];
         else {
-            if (!t) t = gTries[r.peer] = [DTries new];
+            if (!t) t = gTries[peer] = [DTries new];
             t.last = CFAbsoluteTimeGetCurrent();
             if (++t.n >= 5) {
                 double pause = MIN(900, 30 * pow(2, t.n - 5));
                 t.until = t.last + pause;
-                DLog(@"%d wrong passwords from %@: locked for %.0f s", t.n, r.peer, pause);
+                DLog(@"%d wrong passwords from %@: locked for %.0f s", t.n, peer, pause);
             }
         }
     }
-    if (!ok) { DError(fd, 401, @"Wrong password."); return; }
+    if (!ok) DError(fd, wrong, @"Wrong password.");
+    return ok;
+}
+
+static void DLogin(int fd, DRequest *r) {
+    if (!DCheckPassword(fd, r.json[@"password"], r.peer, 401)) return;
     uint8_t b[32];
     arc4random_buf(b, sizeof b);
     NSString *s = OKDashHex(b, sizeof b);
@@ -214,6 +226,12 @@ static void DLogin(int fd, DRequest *r) {
             [NSString stringWithFormat:@"Set-Cookie: okasikit=%@; Path=/; HttpOnly; SameSite=Strict; Max-Age=%d\r\n", s, SESSION_LIFE]);
 }
 
+// After a logout, a new password, or Remote Control being turned off: with gLock.
+static void DDropControls(void) {
+    for (NSNumber *fd in gControls) if (!gControlAllowed || gSessions[gControls[fd]].timeIntervalSinceNow <= 0) shutdown(fd.intValue, SHUT_RDWR);
+}
+
+static void DUnused(void);
 static void DLoadPrefs(void) {
     NSDictionary *p = OKReadPrefs();
     NSString *is = [p[@"dashPassword"] isKindOfClass:NSString.class] ? p[@"dashPassword"] : @"";
@@ -223,8 +241,11 @@ static void DLoadPrefs(void) {
             gPassword = is.length ? OKDashStored() : @"";
             gPasswordIs = is;
         }
-        gScreenAllowed = OKBool(p, @"dashScreen");
+        gControlAllowed = OKBool(p, @"dashControl");
+        gScreenAllowed = gControlAllowed || OKBool(p, @"dashScreen");   // who may use it may see it
+        DDropControls();
     }
+    if (!gControlAllowed) DUnused();
 }
 
 #pragma mark - Status
@@ -288,7 +309,9 @@ static NSDictionary *DState(void) {
         @"tailscale": @{ @"on": @(ts), @"state": DStr(t[@"state"]), @"name": DStr(t[@"dnsName"]), @"ip": DStr(t[@"ip"]) },
         @"dns": @{ @"provider": provider, @"custom": DStr(p[@"dnsCustom"]), @"providers": providers, @"checked": @(checked), @"online": DNum(d[@"online"]),
                    @"adsBlocked": DNum(d[@"adsBlocked"]), @"error": DStr(d[@"error"]) },
-        @"screen": @(gScreenAllowed),
+        @"relay": @{ @"on": @(OKBool(p, @"relayEnabled") && [DStr(p[@"relayPassword"]) length]), @"lan": @(OKBool(p, @"relayLAN")), @"password": @([DStr(p[@"relayPassword"]) length] > 0),
+                     @"port": @OK_RELAY_PORT, @"available": DPlist(OK_RELAY_PATH)[@"available"] ?: NSNull.null },
+        @"screen": @(gScreenAllowed), @"control": @(gControlAllowed),
     };
 }
 
@@ -328,8 +351,8 @@ static NSArray *DPages(void) {
 }
 
 // Never from the web: a stolen session mustn't be able to widen its own access, or open locked containers, which
-// turning Containers off does.
-static BOOL DForbidden(NSString *key) { return [key hasPrefix:@"dash"] || [key isEqual:@"containersEnabled"]; }
+// turning Containers off does. Private Relay's have a card of their own (DRelay).
+static BOOL DForbidden(NSString *key) { return [key hasPrefix:@"dash"] || [key hasPrefix:@"relay"] || [key isEqual:@"containersEnabled"]; }
 
 static NSArray *DSettings(void) {
     NSDictionary *p = OKReadPrefs(), *defaults = OKDefaults();
@@ -422,6 +445,29 @@ static void DAction(int fd, NSString *what, NSString *peer) {
     } else DError(fd, 404, @"No such action.");
 }
 
+// Share Private Relay. Choosing its password takes the dashboard's again: whoever has it uses the owner's Apple Account.
+static void DRelay(int fd, NSDictionary *j, NSString *peer) {
+    NSString *password = j[@"password"];
+    BOOL ok = YES, has = [DStr(OKReadPrefs()[@"relayPassword"]) length] > 0;
+    if (password) {
+        if (![password isKindOfClass:NSString.class] || password.length < OK_DASH_MIN_PASSWORD || password.length > 128) { DError(fd, 400, [NSString stringWithFormat:@"The password needs at least %d characters.", OK_DASH_MIN_PASSWORD]); return; }
+        if (!DCheckPassword(fd, j[@"dashboard"], peer, 403)) return;
+        NSString *hash = OKDashHash(password, nil), *is = hash ? OKPasswordStore(OK_RELAY_PASSWORD_PATH, hash) : nil;
+        ok = is && DStore(@"relayPassword", is);
+        has = has || ok;
+        if (ok) DLog(@"%@ set a Private Relay password", peer);
+    }
+    for (NSArray *k in @[ @[ @"lan", @"relayLAN" ], @[ @"on", @"relayEnabled" ] ]) {
+        NSNumber *v = j[k[0]];
+        if (!ok || ![v isKindOfClass:NSNumber.class]) continue;
+        if ([k[0] isEqual:@"on"] && v.boolValue && !has) { DError(fd, 400, @"Choose a password first."); return; }
+        ok = DStore(k[1], @(v.boolValue));
+        if (ok) DLog(@"%@ set %@ to %d", peer, k[1], v.boolValue);
+    }
+    notify_post(OK_NOTIFY_APPLY);
+    if (ok) DJSON(fd, 200, @{}); else DError(fd, 500, @"Couldn't save.");
+}
+
 // Blocks a hotspot device or lets it back on, past its data limit too.
 static void DHotspot(int fd, NSDictionary *j, NSString *peer) {
     NSString *mac = DStr(j[@"mac"]);
@@ -440,7 +486,7 @@ static void DHotspot(int fd, NSDictionary *j, NSString *peer) {
 #pragma mark - Logs
 
 static NSArray *DLogs(void) {
-    return @[ @"okctl.log", @"dashboard.log", @"hsguard.log", @"keepawake.log", @"hshold.log", @"pftun.log", @"hsdevices.log", @"socksd.log", @"tailscaled.log" ];
+    return @[ @"okctl.log", @"dashboard.log", @"relay.log", @"hsguard.log", @"keepawake.log", @"hshold.log", @"pftun.log", @"hsdevices.log", @"socksd.log", @"tailscaled.log" ];
 }
 
 static void DLogFile(int fd, NSString *name) {
@@ -477,49 +523,194 @@ static NSArray *DCrashes(void) {
 #pragma mark - Screen
 
 static atomic_int gViewers;
+static dispatch_source_t gUse;   // runs out when nobody has asked for anything lately
+static BOOL gInUse;
 
 static void DTellViewers(void) {
     static int token = -1;
     @synchronized (gLock) {
         if (token == -1 && notify_register_check(OK_NOTIFY_VIEWERS, &token) != NOTIFY_STATUS_OK) { token = -1; return; }
-        notify_set_state(token, (uint64_t)atomic_load(&gViewers));
+        notify_set_state(token, (uint64_t)atomic_load(&gViewers) + gControls.count + gInUse);
         notify_post(OK_NOTIFY_VIEWERS);
     }
 }
 
-// Frames as a 4-byte length and a JPEG, for as long as the browser listens. A
-// length of 0 every second or so means "still the same".
-static void DScreen(int fd, NSString *session, NSString *peer) {
+// As video (video.h), or frames as a 4-byte length and a JPEG, for as long as the browser listens. A length of 0
+// every second or so means "still the same".
+static void DScreen(int fd, BOOL video, NSString *session, NSString *peer) {
     if (!gScreenAllowed) { DError(fd, 403, @"Screen viewing is off."); return; }
     if (atomic_fetch_add(&gViewers, 1) >= MAX_VIEWERS) { atomic_fetch_sub(&gViewers, 1); DError(fd, 503, @"The screen is already being viewed elsewhere."); return; }
-    OKScreen *screen = [OKScreen new];
-    if (!screen.works) { atomic_fetch_sub(&gViewers, 1); DError(fd, 500, @"This iPhone's screen can't be read."); return; }
-    DTellViewers();
-    DLog(@"%@ is viewing the screen", peer);
     int small = 128 * 1024;   // little waits on a slow connection, so the picture stays current
     setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &small, sizeof small);
-    BOOL ok = DHead(fd, 200, @"application/octet-stream", -1, nil), force = YES;
-    CFAbsoluteTime sent = 0;
-    while (ok) {
-        CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
-        BOOL valid;
-        @synchronized (gLock) { valid = gScreenAllowed && gSessions[session].timeIntervalSinceNow > 0; }
-        if (!valid) break;
-        @autoreleasepool {
-            NSData *f = [screen frame:force];
-            if (f || start - sent > 1) {
-                uint32_t n = htonl((uint32_t)f.length);
-                ok = DSend(fd, &n, 4) && DSend(fd, f.bytes, f.length);
-                sent = start;
-                force = NO;
+    BOOL (^begin)(void) = ^BOOL { DTellViewers(); DLog(@"%@ is viewing the screen", peer); return DHead(fd, 200, @"application/octet-stream", -1, nil); };
+    BOOL (^allowed)(void) = ^BOOL { @synchronized (gLock) { return gScreenAllowed && gSessions[session].timeIntervalSinceNow > 0; } };
+    NSString *problem = nil;
+    if (video) problem = VStream(fd, begin, allowed) ? nil : @"This iPhone can't send its screen as video.";
+    else {
+        OKScreen *screen = [OKScreen new];
+        if (!screen.works) problem = @"This iPhone's screen can't be read.";
+        BOOL ok = !problem && begin(), force = YES;
+        CFAbsoluteTime sent = 0;
+        while (ok && allowed()) {
+            CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
+            @autoreleasepool {
+                NSData *f = [screen frame:force];
+                if (f || start - sent > 1) {
+                    uint32_t n = htonl((uint32_t)f.length);
+                    ok = DSend(fd, &n, 4) && DSend(fd, f.bytes, f.length);
+                    sent = start;
+                    force = NO;
+                }
             }
+            double left = 1 / 20.0 - (CFAbsoluteTimeGetCurrent() - start);
+            OKPause(left);
         }
-        double left = 1 / 20.0 - (CFAbsoluteTimeGetCurrent() - start);
-        if (left > 0) usleep((useconds_t)(left * 1e6));
     }
     atomic_fetch_sub(&gViewers, 1);
+    if (problem) { DError(fd, 501, problem); return; }
     DTellViewers();
     DLog(@"%@ stopped viewing the screen", peer);
+}
+
+#pragma mark - Remote Control
+
+static void DUnused(void) {
+    @synchronized (gLock) {
+        if (!gInUse) return;
+        gInUse = NO;
+        dispatch_source_set_timer(gUse, DISPATCH_TIME_FOREVER, DISPATCH_TIME_FOREVER, 0);
+        DTellViewers();
+    }
+    CElementsDone();
+    DLog(@"the iPhone isn't in use any more");
+}
+
+static void DUsed(NSString *peer) {
+    @synchronized (gLock) {
+        if (!gUse) {
+            gUse = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+            dispatch_source_set_event_handler(gUse, ^{ @autoreleasepool { DUnused(); } });
+            dispatch_source_set_timer(gUse, DISPATCH_TIME_FOREVER, DISPATCH_TIME_FOREVER, 0);
+            dispatch_resume(gUse);
+        }
+        dispatch_source_set_timer(gUse, dispatch_time(DISPATCH_TIME_NOW, IN_USE * NSEC_PER_SEC), DISPATCH_TIME_FOREVER, NSEC_PER_SEC);
+        if (gInUse) return;
+        gInUse = YES;
+        DTellViewers();
+    }
+    DLog(@"%@ is using the iPhone", peer);
+}
+
+static BOOL DPoint(NSDictionary *j, NSString *x, NSString *y, CGPoint *p) {
+    if (![j[x] isKindOfClass:NSNumber.class] || ![j[y] isKindOfClass:NSNumber.class]) return NO;
+    *p = CGPointMake([j[x] doubleValue], [j[y] doubleValue]);
+    return p->x >= 0 && p->x <= 1 && p->y >= 0 && p->y <= 1;   // no for NaN too
+}
+
+// One thing at a time, answered when it's done. What was typed is never logged.
+static void DAct(int fd, NSDictionary *j, NSString *peer) {
+    NSString *what = DStr(j[@"do"]), *name = nil;
+    CGPoint a, b;
+    double seconds = [j[@"seconds"] isKindOfClass:NSNumber.class] ? MIN(5, MAX(0.05, [j[@"seconds"] doubleValue])) : 0;
+    BOOL ok = YES;
+    DUsed(peer);
+    if ([what isEqual:@"tap"]) {
+        if (j[@"n"]) {
+            NSString *problem = CFind([DNum(j[@"n"]) intValue], &a, &name);
+            if (problem) { DError(fd, 404, problem); return; }
+        } else if (!DPoint(j, @"x", @"y", &a)) { DError(fd, 400, @"Positions are from 0 to 1."); return; }
+        ok = CTap(a, seconds ?: 0.07);
+    } else if ([what isEqual:@"swipe"]) {
+        if (!DPoint(j, @"x", @"y", &a) || !DPoint(j, @"x2", @"y2", &b)) { DError(fd, 400, @"Positions are from 0 to 1."); return; }
+        ok = CSwipe(a, b, seconds ?: 0.3);
+    } else if ([what isEqual:@"type"]) {
+        NSString *text = DStr(j[@"text"]);
+        if (!text.length || text.length > 4000) { DError(fd, 400, @"Up to 4000 characters at a time."); return; }
+        CType(text);
+    } else if ([what isEqual:@"key"]) {
+        if (!CKey(DStr(j[@"key"]))) { DError(fd, 400, @"No such key."); return; }
+    } else if ([what isEqual:@"button"]) {
+        if (!CButton(DStr(j[@"button"]))) { DError(fd, 400, @"No such button."); return; }
+    } else if ([what isEqual:@"open"]) {
+        if (!COpen(DStr(j[@"app"]))) { DError(fd, 404, @"That app couldn't be opened. The iPhone may be locked."); return; }
+    } else { DError(fd, 404, @"No such action."); return; }
+    if (!ok) { DError(fd, 503, @"Someone else is touching the screen."); return; }
+    DJSON(fd, 200, name.length ? @{ @"name": name } : @{});
+}
+
+static BOOL DRecv(int fd, void *p, size_t n, BOOL *late) {
+    while (n) {
+        ssize_t r = recv(fd, p, n, 0);
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0 && errno == EAGAIN && late) { *late = YES; return NO; }
+        if (r <= 0) return NO;
+        late = NULL;   // the rest belongs to it
+        p = (char *)p + r; n -= (size_t)r;
+    }
+    return YES;
+}
+
+static BOOL DFrame(int fd, uint8_t kind, NSData *d) {
+    uint8_t h[2] = { 0x80 | kind, (uint8_t)MIN(125, d.length) };
+    return DSend(fd, h, 2) && DSend(fd, d.bytes, h[1]);
+}
+
+// Touches as they happen, keys and buttons, over a WebSocket (RFC 6455): one connection keeps them in order, and
+// ends when the browser goes away, so no finger stays down.
+static void DControl(int fd, DRequest *r, NSString *session) {
+    if (r.socketKey.length < 16 || r.socketKey.length > 64) { DError(fd, 400, @"Not a WebSocket."); return; }
+    int me = 0;   // only its address counts
+    @synchronized (gLock) {
+        if (gControls.count >= MAX_CONTROLS) { DError(fd, 503, @"The iPhone is already being used elsewhere."); return; }
+        gControls[@(fd)] = session;
+        DTellViewers();
+    }
+    NSData *k = [[r.socketKey stringByAppendingString:@"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"] dataUsingEncoding:NSUTF8StringEncoding];
+    uint8_t sha[CC_SHA1_DIGEST_LENGTH];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    CC_SHA1(k.bytes, (CC_LONG)k.length, sha);   // what the protocol uses, not for secrecy
+#pragma clang diagnostic pop
+    NSString *head = [NSString stringWithFormat:@"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %@\r\n\r\n",
+                      [[NSData dataWithBytes:sha length:sizeof sha] base64EncodedStringWithOptions:0]];
+    struct timeval tv = { 15, 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    BOOL ok = DSend(fd, head.UTF8String, strlen(head.UTF8String)), asked = NO;
+    while (ok) @autoreleasepool {
+        uint8_t h[2], mask[4], body[8192];
+        BOOL late = NO;
+        if (!DRecv(fd, h, 2, &late)) {
+            // Quiet for a while: is it still there?
+            if (!late || asked) break;
+            asked = YES;
+            ok = DFrame(fd, 9, [NSData data]);
+            continue;
+        }
+        asked = NO;
+        size_t n = h[1] & 0x7f;
+        uint16_t longer;
+        if (n == 126) { if (!DRecv(fd, &longer, 2, NULL)) break; n = ntohs(longer); }
+        // Browsers mask what they send, and send messages this short in one piece.
+        if (!(h[0] & 0x80) || !(h[1] & 0x80) || n == 127 || n > sizeof body || !DRecv(fd, mask, 4, NULL) || !DRecv(fd, body, n, NULL)) break;
+        for (size_t i = 0; i < n; i++) body[i] ^= mask[i & 3];
+        uint8_t kind = h[0] & 0x0f;
+        if (kind == 8) break;
+        if (kind == 9) { ok = DFrame(fd, 10, [NSData dataWithBytes:body length:n]); continue; }
+        if (kind != 1) continue;
+        @synchronized (gLock) { ok = gControlAllowed && gSessions[session].timeIntervalSinceNow > 0; }
+        if (!ok) break;
+        NSDictionary *j = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:body length:n] options:0 error:nil];
+        if (![j isKindOfClass:NSDictionary.class]) continue;
+        NSString *t = DStr(j[@"t"]);
+        CGPoint p;
+        if ([t isEqual:@"text"]) CType(DStr(j[@"text"]));
+        else if ([t isEqual:@"key"]) CKey(DStr(j[@"key"]));
+        else if ([t isEqual:@"button"]) CButton(DStr(j[@"button"]));
+        else if ([t isEqual:@"up"]) { if (DPoint(j, @"x", @"y", &p)) CTouch(&me, CUp, p); else CLift(&me); }
+        else if (([t isEqual:@"down"] || [t isEqual:@"move"]) && DPoint(j, @"x", @"y", &p)) CTouch(&me, [t isEqual:@"down"] ? CDown : CMove, p);
+    }
+    CLift(&me);
+    @synchronized (gLock) { [gControls removeObjectForKey:@(fd)]; DTellViewers(); }
 }
 
 #pragma mark - Server
@@ -552,30 +743,44 @@ static void DServe(int fd, NSString *peer) {
     if (!DHostOK(r.host)) { DError(fd, 403, @"Open this page by the address shown in Settings."); return; }
     BOOL post = [r.method isEqual:@"POST"];
     if (!post && ![r.method isEqual:@"GET"]) { DError(fd, 405, @"Not allowed."); return; }
-    // Another website open in the same browser mustn't change anything here.
-    if (post && ![r.origin isEqual:[@"http://" stringByAppendingString:r.host ?: @""]] && ![r.origin isEqual:[@"https://" stringByAppendingString:r.host ?: @""]]) { DError(fd, 403, @"Wrong origin."); return; }
+    // Another website open in the same browser mustn't change anything here, and a WebSocket is open to all of them.
+    if ((post || r.socketKey) && ![r.origin isEqual:[@"http://" stringByAppendingString:r.host ?: @""]] && ![r.origin isEqual:[@"https://" stringByAppendingString:r.host ?: @""]]) { DError(fd, 403, @"Wrong origin."); return; }
 
     if (!post && [r.path isEqual:@"/"]) { DFile(fd, @"index.html", @"text/html; charset=utf-8"); return; }
     if (!post && [r.path isEqual:@"/app.js"]) { DFile(fd, @"app.js", @"text/javascript; charset=utf-8"); return; }
+    if (!post && [r.path isEqual:@"/screen.js"]) { DFile(fd, @"screen.js", @"text/javascript; charset=utf-8"); return; }
+    if (!post && [r.path isEqual:@"/control.js"]) { DFile(fd, @"control.js", @"text/javascript; charset=utf-8"); return; }
     if (!post && [r.path isEqual:@"/style.css"]) { DFile(fd, @"style.css", @"text/css; charset=utf-8"); return; }
     if (post && [r.path isEqual:@"/api/login"]) { DLogin(fd, r); return; }
 
     NSString *session = DSession(r);
     if (!session) { DError(fd, 401, @"Log in first."); return; }
+    NSString *no = @"Remote Control is off. It can only be turned on on the iPhone.";
     if (post) {
-        if ([r.path isEqual:@"/api/logout"]) { @synchronized (gLock) { [gSessions removeObjectForKey:session]; } DJSON(fd, 200, @{}); }
+        if ([r.path isEqual:@"/api/logout"]) { @synchronized (gLock) { [gSessions removeObjectForKey:session]; DDropControls(); } DJSON(fd, 200, @{}); }
         else if ([r.path isEqual:@"/api/set"]) DSet(fd, r.json, peer);
         else if ([r.path isEqual:@"/api/hotspot"]) DHotspot(fd, r.json, peer);
+        else if ([r.path isEqual:@"/api/relay"]) DRelay(fd, r.json, peer);
         else if ([r.path isEqual:@"/api/do"]) DAction(fd, DStr(r.json[@"action"]), peer);
+        else if ([r.path isEqual:@"/api/act"]) { if (gControlAllowed) DAct(fd, r.json, peer); else DError(fd, 403, no); }
         else DError(fd, 404, @"Not found.");
         return;
     }
     if ([r.path isEqual:@"/api/state"]) DJSON(fd, 200, DState());
     else if ([r.path isEqual:@"/api/history"]) DJSON(fd, 200, DHistory(r.query[@"hours"].doubleValue));
     else if ([r.path isEqual:@"/api/settings"]) DJSON(fd, 200, DSettings());
+    else if ([r.path isEqual:@"/api/relay-guide"]) DJSON(fd, 200, OKRelayGuide());
     else if ([r.path isEqual:@"/api/logs"]) DJSON(fd, 200, @{ @"logs": DLogs(), @"crashes": DCrashes() });
     else if ([r.path isEqual:@"/api/log"]) DLogFile(fd, r.query[@"name"] ?: @"");
-    else if ([r.path isEqual:@"/api/screen"]) DScreen(fd, session, peer);
+    else if ([r.path isEqual:@"/api/screen"]) DScreen(fd, [r.query[@"as"] isEqual:@"video"], session, peer);
+    else if ([@[ @"/api/control", @"/api/apps", @"/api/elements" ] containsObject:r.path]) {
+        if (!gControlAllowed) { DError(fd, 403, no); return; }
+        if ([r.path isEqual:@"/api/control"]) { DControl(fd, r, session); return; }
+        if ([r.path isEqual:@"/api/apps"]) { DJSON(fd, 200, CApps()); return; }
+        DUsed(peer);
+        NSDictionary *e = CElements();
+        if (e) DJSON(fd, 200, e); else DError(fd, 500, @"This iPhone's screen can't be read as text.");
+    }
     else DError(fd, 404, @"Not found.");
 }
 
@@ -597,9 +802,17 @@ int main(int argc, char *argv[]) {
         int port = argc > 2 ? atoi(argv[2]) : OK_DASH_PORT;
         // Started by okctl as root; nothing below needs that.
         if (getuid() == 0 && (setgid(501) != 0 || setuid(501) != 0 || setuid(0) == 0)) { fprintf(stderr, "couldn't give up root\n"); return 1; }
+        CElementsDone();   // after a crash
+        if (argc > 1 && !strcmp(argv[1], "reset")) return 0;
         signal(SIGPIPE, SIG_IGN);
+        signal(SIGTERM, SIG_IGN);
+        static dispatch_source_t end;
+        end = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0));
+        dispatch_source_set_event_handler(end, ^{ CLift(NULL); CElementsDone(); exit(0); });
+        dispatch_resume(end);
         gLock = [NSObject new];
         gSessions = [NSMutableDictionary dictionary];
+        gControls = [NSMutableDictionary dictionary];
         gTries = [NSMutableDictionary dictionary];
         gOpen = [NSCountedSet set];
         DLoadPrefs();
