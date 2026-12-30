@@ -8,6 +8,24 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
+			<string>Apps that aren’t in memory open faster. OkasiKit learns which parts of iOS and of the app are needed the first few times you open it, then reads them all at once when you tap the icon. An update of the app or of iOS starts the learning over.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.okasi.okasikit</string>
+			<key>key</key>
+			<string>fasterStarts</string>
+			<key>label</key>
+			<string>Faster App Starts</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
 			<string>Adds a button to the app switcher that closes every app at once. Apps that are playing sound and your Keep Running apps stay open. Closed apps open slower the next time, so it helps most when a heavy app needs the memory.</string>
 		</dict>
 		<dict>

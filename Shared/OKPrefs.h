@@ -58,6 +58,7 @@ static inline NSDictionary *OKDefaults(void) {
         @"hideOTABadge": @YES,
         @"blockOTA": @YES,
         @"perfEnabled": @NO,
+        @"fasterStarts": @YES,          // okctl reads what an app needs all at once when it starts (OKStarts.h)
         @"closeAll": @NO,               // a Close All button in the app switcher
         @"clockTick": @NO,              // the Clock icon's seconds hand moves once a second
         // services of features not in use (OKFeatureServices)

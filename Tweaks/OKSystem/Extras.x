@@ -1112,6 +1112,7 @@ static void XSaveFeatures(void) {
 
 void OKThemesInit(NSMutableDictionary *features);
 void OKCompatInit(NSMutableDictionary *features);
+void OKStartsInit(NSMutableDictionary *features);
 void OKClassicLockInit(NSMutableDictionary *features);
 void OKClassicHUDInit(NSMutableDictionary *features);
 void OKClassicMotionInit(NSMutableDictionary *features);
@@ -1221,6 +1222,7 @@ void OKContainersInit(NSMutableDictionary *features);
         { %init(CCBluetooth); XFeature(@"ccBluetooth"); }
     OKThemesInit(xFeatures);
     OKCompatInit(xFeatures);
+    OKStartsInit(xFeatures);
     OKClassicLockInit(xFeatures);
     OKClassicHUDInit(xFeatures);
     OKClassicMotionInit(xFeatures);

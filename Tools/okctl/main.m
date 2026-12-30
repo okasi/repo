@@ -37,6 +37,7 @@
 #import <Security/Security.h>
 #import "../../Shared/OKContainersState.h"
 #import "compat.h"
+#import "starts.h"
 #import "dns.h"
 #import "history.h"
 #import "net.h"
@@ -1398,6 +1399,7 @@ static void OKApply(BOOL teardown) {
     OKApplyTailscale(prefs, teardown);
     OKApplyDash(prefs, teardown);
     if (gDaemon || teardown) { OKApplyIOS6(prefs, teardown); OKApplySounds(prefs, teardown); OKApplyLook(prefs, teardown); OKApplyEmoji(prefs, teardown); }
+    if (teardown || (gDaemon && !OKBool(prefs, @"fasterStarts"))) OKStartsForget();
     if (teardown) {
         // Every app back to its own data; the containers keep theirs for when OkasiKit is installed again.
         NSMutableDictionary *state = OKContainersLoad();
@@ -1682,6 +1684,7 @@ int main(int argc, char *argv[]) {
         notify_register_dispatch(OK_NOTIFY_TS_LOGIN, &token, q, ^(int t) { OKTSLogin(); });
         notify_register_dispatch(OK_NOTIFY_TS_LOGOUT, &token, q, ^(int t) { OKTSLogout(); });
         OKCompatWatch(^(NSString *m) { OKLog(@"%@", m); });
+        OKStartsWatch(^(NSString *m) { OKLog(@"%@", m); });
         OKWatchBattery(q);
         // Remote Access: follow login, approval and device-name changes.
         dispatch_source_t tst = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, gTSQueue);
