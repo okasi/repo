@@ -1,17 +1,17 @@
 Package: com.okasi.okasikit
-Version: 1.8
+Version: 1.9
 Architecture: iphoneos-arm64
 Maintainer: okasi
-Installed-Size: 47596
+Installed-Size: 48120
 Depends: firmware (>= 15.0), mobilesubstrate, preferenceloader, com.opa334.altlist, python3
 Conflicts: com.eolnmsuk.antidarksword, dev.mineek.appstoretroller
 Replaces: com.eolnmsuk.antidarksword
 Provides: com.eolnmsuk.antidarksword, com.anemonetheming.anemone (= 3.0)
-Filename: debs/com.okasi.okasikit_1.8_iphoneos-arm64.deb
-Size: 10786510
-MD5sum: 6ba53b442453e1b7755c5a6e7f2aaeb1
-SHA1: 3f69f829b29e78635f4672c83c068d717bea061a
-SHA256: 419e95e251b408044795e23e9e5468bed2823f975e39d071ccb0a43cb3ec216f
+Filename: debs/com.okasi.okasikit_1.9_iphoneos-arm64.deb
+Size: 10879458
+MD5sum: 634fd11c410f8a803edc850a1052777f
+SHA1: c4f9e0963a2966967c3c4e6fd4bca11ffe5db1b1
+SHA256: 6c86f35d300155ad62fd54a10eefd4310ce93e5e14540b4eeae9910e8911a960
 Section: Tweaks
 Homepage: https://github.com/okasi/repo
 Description: Exploit mitigation for WebKit and iMessage, Personal Hotspot keep-awake and VPN sharing, Tailscale remote access to the phone and its hotspot devices, OTA blocking, newer-iOS App Store apps, per-app data containers, keep-running apps, faster animations with TV lock and button pop-outs, Anemone-compatible icon themes, app-coloured notifications, the iOS 6 look, iOS 27 emoji, Private DNS with ad blocking, a web dashboard, battery history, real Control Center Wi-Fi/Bluetooth off, a charge limit, never-pause charging, the MagSafe charging ring and silent charging, background-service trimming, faster app starts, clean up, security fixes for iOS bugs Apple never patched, and iOS 17/18 apps that start on iOS 16, in one package.

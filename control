@@ -1,6 +1,6 @@
 Package: com.okasi.okasikit
 Name: OkasiKit
-Version: 1.8
+Version: 1.9
 Architecture: iphoneos-arm64
 Description: Exploit mitigation for WebKit and iMessage, Personal Hotspot keep-awake and VPN sharing, Tailscale remote access to the phone and its hotspot devices, OTA blocking, newer-iOS App Store apps, per-app data containers, keep-running apps, faster animations with TV lock and button pop-outs, Anemone-compatible icon themes, app-coloured notifications, the iOS 6 look, iOS 27 emoji, Private DNS with ad blocking, a web dashboard, battery history, real Control Center Wi-Fi/Bluetooth off, a charge limit, never-pause charging, the MagSafe charging ring and silent charging, background-service trimming, faster app starts, clean up, security fixes for iOS bugs Apple never patched, and iOS 17/18 apps that start on iOS 16, in one package.
 Maintainer: okasi
