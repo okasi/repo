@@ -20,7 +20,7 @@ public protocol AssistantSchemaEntity: AssistantEntity { static var isAssistantO
 public protocol AssistantSchemaIntent: AssistantIntent { static var isAssistantOnly: Bool { get } }
 extension AssistantSchemaEnum { public static var isAssistantOnly: Bool { false }; public static var typeDisplayRepresentation: TypeDisplayRepresentation { .init(name: "\(String(describing: Self.self))") } }
 extension AssistantSchemaEntity { public static var isAssistantOnly: Bool { false }; public static var typeDisplayRepresentation: TypeDisplayRepresentation { .init(name: "\(String(describing: Self.self))") } }
-extension AssistantSchemaIntent { public static var isAssistantOnly: Bool { false } }
+extension AssistantSchemaIntent { public static var isAssistantOnly: Bool { false }; public static var title: LocalizedStringResource { "\(String(describing: Self.self))" } }
 public protocol AudioPlaybackIntent: SystemIntent { }
 public protocol IndexedEntity: AppEntity { var attributeSet: CSSearchableItemAttributeSet { get }; var hideInSpotlight: Bool { get } }
 extension IndexedEntity { public var defaultAttributeSet: CSSearchableItemAttributeSet { let a = CSSearchableItemAttributeSet(contentType: .content); a.displayName = String(localized: displayRepresentation.title); return a }
@@ -52,6 +52,25 @@ extension ResolverSpecificationBuilder {
     public func makeIterator() -> IndexingIterator<[any Resolver]> { all.makeIterator() } }
   public static func buildExpression<R: Resolver>(_ r: R) -> R where R.Output == Property { r }
   public static func buildPartialBlock<R: Resolver>(first r: R) -> OKAs_Specification<Property, R> { .init(all: [r]) } }
+
+// Searching inside an app from Siri or Shortcuts. iOS 16's Siri doesn't ask for it; as a parameter in Shortcuts it is text.
+public protocol SearchCriteria: _IntentValue, Hashable, Sendable { associatedtype SearchScopes = Void }
+public enum StringSearchScope: String, AppEnum { case general, movies, tv, freeformVideo
+  public static var typeDisplayRepresentation: TypeDisplayRepresentation { "Search Scope" }
+  public static var caseDisplayRepresentations: [StringSearchScope: DisplayRepresentation] { [.general: "General", .movies: "Movies", .tv: "TV", .freeformVideo: "Video"] } }
+public struct StringSearchCriteriaFromStringResolverSpecificification: Resolver {
+  public func resolve(from input: String, context: IntentParameterContext<StringSearchCriteria>) async throws -> StringSearchCriteria? { StringSearchCriteria(term: input) } }
+public struct StringSearchCriteria: SearchCriteria, Sendable { public typealias SearchScopes = [StringSearchScope]
+  public var term: String; public init(term: String) { self.term = term }
+  public static var defaultResolverSpecification: some ResolverSpecification { ResolverSpecificationBuilder<StringSearchCriteria>.OKAs_Specification<StringSearchCriteria, StringSearchCriteriaFromStringResolverSpecificification>(all: [StringSearchCriteriaFromStringResolverSpecificification()]) } }
+public protocol ShowInAppSearchResultsIntent: SystemIntent { associatedtype Criteria: SearchCriteria; static var searchScopes: Criteria.SearchScopes { get }; var criteria: Criteria { get set } }
+extension ShowInAppSearchResultsIntent { public static var openAppWhenRun: Bool { true } }
+extension ShowInAppSearchResultsIntent where Criteria.SearchScopes == () { public static var searchScopes: Void { } }
+extension ShowInAppSearchResultsIntent where Criteria == StringSearchCriteria { public static var searchScopes: [StringSearchScope] { [.general] } }
+extension IntentParameter where Value.ValueType == StringSearchCriteria {   // iOS 16 makes parameters for kinds of values it knows; the one for a payment method takes nothing but texts, and uses nothing of the kind
+  @_silgen_name("$s10AppIntents15IntentParameterCA2A0C13PaymentMethodV9ValueTypeRtzrlE5title11description07requestG6Dialog23inputConnectionBehaviorACyxG10Foundation23LocalizedStringResourceV_AOSgAA0cL0VSgAA05InputnO0OYttcfC") static func okPlain(title: __owned LocalizedStringResource, description: __owned LocalizedStringResource?, requestValueDialog: __owned IntentDialog?, inputConnectionBehavior: __owned InputConnectionBehavior) -> IntentParameter<Value>
+  @_silgen_name("$s10AppIntents15IntentParameterCA2A20StringSearchCriteriaV9ValueTypeRtzrlE5title11description07requestH6Dialog23inputConnectionBehaviorACyxG10Foundation09LocalizedE8ResourceV_AOSgAA0cM0VSgAA05InputoP0OYttcfC") public static func okCriteria(title: __owned LocalizedStringResource, description: __owned LocalizedStringResource?, requestValueDialog: __owned IntentDialog?, inputConnectionBehavior: __owned InputConnectionBehavior) -> IntentParameter<Value> { okPlain(title: title, description: description, requestValueDialog: requestValueDialog, inputConnectionBehavior: inputConnectionBehavior) }
+  @_silgen_name("$s10AppIntents15IntentParameterCA2A20StringSearchCriteriaV9ValueTypeRtzrlE11description07requestH6Dialog23inputConnectionBehaviorACyxG10Foundation09LocalizedE8ResourceVSg_AA0cL0VSgAA05InputnO0OYttcfC") public static func okCriteria(description: __owned LocalizedStringResource?, requestValueDialog: __owned IntentDialog?, inputConnectionBehavior: __owned InputConnectionBehavior) -> IntentParameter<Value> { okPlain(title: "", description: description, requestValueDialog: requestValueDialog, inputConnectionBehavior: inputConnectionBehavior) } }
 
 // MARK: frameworks iOS 16 doesn't have
 public final class FinanceStore: @unchecked Sendable { public enum DataType: Hashable, Sendable { case financialData, orders }; public static let shared = FinanceStore()

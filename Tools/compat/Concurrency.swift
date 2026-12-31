@@ -142,6 +142,10 @@ extension UnkeyedDecodingContainer {
   public mutating func decode(_ t: UInt128.Type) throws -> UInt128 { UInt128(try decode(UInt64.self)) }
   public mutating func decodeIfPresent(_ t: Int128.Type) throws -> Int128? { try decodeIfPresent(Int64.self).map { Int128($0) } }
   public mutating func decodeIfPresent(_ t: UInt128.Type) throws -> UInt128? { try decodeIfPresent(UInt64.self).map { UInt128($0) } } }
+// A container that is both: without its own version, a call would fit two.
+extension SingleValueEncodingContainer where Self: UnkeyedEncodingContainer {
+  public mutating func encode(_ v: Int128) throws { throw okNo128(codingPath) }
+  public mutating func encode(_ v: UInt128) throws { throw okNo128(codingPath) } }
 extension SingleValueDecodingContainer { public func decode(_ t: Int128.Type) throws -> Int128 { Int128(try decode(Int64.self)) }; public func decode(_ t: UInt128.Type) throws -> UInt128 { UInt128(try decode(UInt64.self)) } }
 extension KeyedDecodingContainerProtocol {
   public func decode(_ t: Int128.Type, forKey k: Key) throws -> Int128 { Int128(try decode(Int64.self, forKey: k)) }

@@ -54,13 +54,17 @@ extension ToolbarItemPlacement { public static var topBarTrailing: ToolbarItemPl
 
 // MARK: widgets
 public struct ContainerBackgroundPlacement { var k = 0; public static var widget: ContainerBackgroundPlacement { .init() } }
+/// A widget has one background, behind everything in it. Parts inside that name one too get none, or it would cover what's beside them.
+struct OKInWidget: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues { var okInWidget: Bool { get { self[OKInWidget.self] } set { self[OKInWidget.self] = newValue } } }
 struct OKWidgetBackground<B: View>: ViewModifier { let alignment: Alignment; let background: B
   @Environment(\.widgetFamily) var family
+  @Environment(\.okInWidget) var inner
   // The Lock Screen shows widgets without their background.
-  var shown: Bool { switch family { case .systemSmall, .systemMedium, .systemLarge, .systemExtraLarge: return true; default: return false } }
+  var shown: Bool { if inner { return false }; switch family { case .systemSmall, .systemMedium, .systemLarge, .systemExtraLarge: return true; default: return false } }
   var fill: CGFloat? { shown && OKWidgetKind.drawn != nil ? .infinity : nil }
-  var margin: CGFloat { OKWidgetKind.drawn.map { !OKWidgetKind.flush.contains($0) } == true ? OKWidgetKind.margin(family) : 0 }
-  func body(content: Content) -> some View { content.padding(margin).frame(maxWidth: fill, maxHeight: fill).background(alignment: alignment) { if fill != nil {
+  var margin: CGFloat { !inner && OKWidgetKind.drawn.map { !OKWidgetKind.flush.contains($0) } == true ? OKWidgetKind.margin(family) : 0 }
+  func body(content: Content) -> some View { content.environment(\.okInWidget, true).padding(margin).frame(maxWidth: fill, maxHeight: fill).background(alignment: alignment) { if fill != nil {
       // It covers the whole widget, also behind content that is smaller (and in the middle).
       GeometryReader { g in let f = g.frame(in: .global); background.frame(width: max(f.width, f.minX + f.maxX), height: max(f.height, f.minY + f.maxY), alignment: alignment).offset(x: -max(f.minX, 0), y: -max(f.minY, 0)) }
     } else if shown { background } } } }

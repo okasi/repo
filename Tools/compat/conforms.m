@@ -9,6 +9,7 @@
 #include <mach-o/getsect.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include "memo.h"
 
 typedef struct { int32_t protocol, type, table; uint32_t flags; } Record;   // the first three are distances from themselves
 typedef const void *(*Conforms)(const void *type, const void *protocol);
@@ -24,6 +25,7 @@ static Section *sections; static size_t sectionCount, sectionRoom;
 static Found (*inCache)(const void *, const void *, const void *), (*onDisk)(const void *, const void *, const void *, uint32_t);
 static const void *(*witness)(const Record *, const void *, const void *const *);
 static uintptr_t cacheStart, cacheEnd;
+static const void *(*inContext)(const char *, size_t, const void *, const void *const *);
 
 static const void *protocolOf(const Record *r) {
     int32_t d = r->protocol; if (!d) return NULL;
@@ -100,10 +102,30 @@ static bool describe(const void *type, const uint32_t **description, bool *class
     if (d && (!(*d & 0x40) || ((*d & 31) >= 16 && (*d & 0x30000) == 0x20000))) return false;
     *description = d; return true;
 }
+static bool plain(const void *type) { uintptr_t kind = *(const uintptr_t *)type; return kind && kind <= 0x7ff && kind != 0x305; }   // not a class
 static bool inside(const void *p) { return (uintptr_t)p - cacheStart < cacheEnd - cacheStart; }
 
-const void *ok_conforms(const void *type, const void *protocol, Conforms original) {
-    if (!type || !protocol) return original(type, protocol);
+// One that holds only when the type's parts conform too (an array of something Equatable). The original would first
+// read through the whole app for the record we already have: up to 4 ms, 1,800 times in one start of ChatGPT.
+// false: a condition of another kind, or a type it can't be worked out for here.
+static const void *ask(const void *type, const void *protocol, Conforms original);
+static bool conditional(const Record *r, const void *type, const uint32_t *d, Conforms original, const void **answer, bool *sure) {
+    if (!inContext || *(const uintptr_t *)type - 0x200 > 2 || r->flags >> 24) return false;   // struct, enum, optional: what they are made of follows the description
+    const int32_t *q = (const int32_t *)(r + 1) + (r->flags >> 6 & 1); const void *found[16]; int n = r->flags >> 8 & 0xff, k = 0;
+    if (n > 16) return false;
+    for (int i = 0; i < n; i++, q += 3) {
+        if (q[0] & 0x7f || q[2] & 2) return false;   // only "conforms to", and to a protocol of Swift's
+        const char *name = (const char *)(q + 1) + q[1]; size_t length = 0;
+        for (uint8_t c; (c = name[length]); ) length += c > 0x1f ? 1 : c < 0x18 ? 5 : 9;
+        const void *part = inContext(name, length, d, (const void *const *)type + 2); if (!part) return false;
+        const char *to = (const char *)(q + 2) + (q[2] & ~3); const void *protocol = q[2] & 1 ? *(const void *const *)to : to;
+        const void *w = ask(part, protocol, original); if (!w) { if (!plain(part)) *sure = false; *answer = NULL; return true; }
+        if (q[0] & 0x80) found[k++] = w;
+    }
+    *answer = witness(r, type, found); return true;
+}
+
+static const void *findOut(const void *type, const void *protocol, Conforms original, bool *sure) {
     if (atomic_load_explicit(&pending, memory_order_acquire)) gather();
     const uint32_t *d; bool class;
     // An Objective-C class comes wrapped; what counts is the class in it.
@@ -116,7 +138,7 @@ const void *ok_conforms(const void *type, const void *protocol, Conforms origina
         if (inside(protocol) && (inside(object) || inside(d)) && inCache(protocol, object, d).kind != kUnknown) return original(type, protocol);
         if (!class) break;
         const void *super = ((const void *const *)t)[1];
-        if (!super && d && d[5]) return original(type, protocol);   // still being set up
+        if (!super && d && d[5]) { *sure = false; return original(type, protocol); }   // still being set up
         t = super;
     }
     for (const void *t = start; t; t = class ? ((const void *const *)t)[1] : NULL) {
@@ -124,10 +146,25 @@ const void *ok_conforms(const void *type, const void *protocol, Conforms origina
         if (!d) { if (class && forObjC(protocol)) return original(type, protocol); continue; }
         int count = 0; const Record *r = look(protocol, d, &count);
         if (!r) continue;
-        if (count > 1 || r->flags >> 8 & 0xff) return original(type, protocol);   // more than one, or only under conditions
+        if (count > 1) return original(type, protocol);
+        const void *answer; if (r->flags >> 8 & 0xff) return conditional(r, t, d, original, &answer, sure) ? answer : original(type, protocol);
         return witness(r, t, NULL);
     }
     return NULL;
+}
+
+// What was asked before. A yes stays; a no holds until another library is loaded, and for classes, which can still be
+// on their way, it isn't kept at all.
+static OKMemo memo; static _Atomic uint64_t libraries;
+static const void *ask(const void *type, const void *protocol, Conforms original) {
+    const OKAnswer *e = OKRecall(&memo, type, protocol, NULL); uint64_t age = atomic_load(&libraries);
+    if (e && (e->answer || e->age == age)) return e->answer;
+    bool sure = true; const void *r = findOut(type, protocol, original, &sure);
+    if (sure && (r || plain(type))) OKRemember(&memo, type, protocol, NULL, r, age);
+    return r;
+}
+const void *ok_conforms(const void *type, const void *protocol, Conforms original) {
+    return type && protocol ? ask(type, protocol, original) : original(type, protocol);
 }
 
 static void add(const int32_t *start, const int32_t *end) {
@@ -138,13 +175,14 @@ static void add(const int32_t *start, const int32_t *end) {
     pthread_mutex_unlock(&lock);
 }
 static void added(const struct mach_header *h, intptr_t slide) {
+    atomic_fetch_add(&libraries, 1);
     if (h->flags & MH_DYLIB_IN_CACHE) return;
     unsigned long n = 0; const int32_t *l = (const int32_t *)getsectiondata((const struct mach_header_64 *)h, "__TEXT", "__swift5_proto", &n);
     if (l) add(l, l + n / 4);
 }
 // Apps built with a newer Swift (Claude) add some themselves as they start: those for types that depend on the version of iOS.
 static void (*registerMore)(const int32_t *, const int32_t *);
-static void moreAdded(const int32_t *start, const int32_t *end) { registerMore(start, end); add(start, end); }
+static void moreAdded(const int32_t *start, const int32_t *end) { registerMore(start, end); add(start, end); atomic_fetch_add(&libraries, 1); }
 
 extern void ok_hook(void *function, void *replacement, void **original);
 extern void **ok_spare(const uint32_t *f);
@@ -153,7 +191,7 @@ __attribute__((constructor(102))) static void init(void) {
     void *swift = dlopen("/usr/lib/swift/libswiftCore.dylib", RTLD_LAZY);
     const uint32_t *f = dlsym(swift, "swift_conformsToProtocol"); const void *number = dlsym(swift, "$sSiN"), *equatable = dlsym(swift, "$sSQMp");
     inCache = dlsym(RTLD_DEFAULT, "_dyld_find_protocol_conformance"); onDisk = dlsym(RTLD_DEFAULT, "_dyld_find_protocol_conformance_on_disk");
-    witness = dlsym(swift, "swift_getWitnessTable");
+    witness = dlsym(swift, "swift_getWitnessTable"); inContext = dlsym(swift, "swift_getTypeByMangledNameInContext");
     size_t length = 0; cacheStart = (uintptr_t)_dyld_get_shared_cache_range(&length); cacheEnd = cacheStart + length;
     if (!f || !number || !equatable || !inCache || !witness || !cacheStart) return;
     const void *is = ((Conforms)f)(number, equatable);   // sets the pointer up

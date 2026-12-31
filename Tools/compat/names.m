@@ -8,6 +8,9 @@
 #include <mach-o/dyld.h>
 #include <pthread.h>
 #include <os/log.h>
+#include <mach-o/getsect.h>
+#include "memo.h"
+#include "scan.h"
 
 typedef struct { const char *p; size_t n; } Name;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -63,7 +66,7 @@ static Name rewrite(const char *p, size_t n) {
     return (Name){ q, d.length };
 }
 extern Name ok_packs(const char *p, size_t n, const void *args, const void *fn);
-static BOOL hasObjC(const char *p, size_t n) { for (size_t i = 0; i < n; i += skip(p[i])) if (p[i] == 0x0C) return YES; return NO; }
+static BOOL hasObjC(const char *p, size_t n) { for (size_t i = OKNextMark(p, 0, n); i < n; i = OKNextMark(p, i + skip(p[i]), n)) if (p[i] == 0x0C) return YES; return NO; }
 static Name objc(const char *p, size_t n) {
     pthread_mutex_lock(&lock);
     if (!known) known = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
@@ -79,7 +82,7 @@ static Name objc(const char *p, size_t n) {
 // stands in. Not for a generic type or a protocol, which can't be swapped for a plain one.
 static const void *leftOut(const char *p, size_t n, BOOL *plain) {
     const void *r = NULL; *plain = YES;
-    for (size_t i = 0; i + 5 <= n; i += skip(p[i])) {
+    for (size_t i = OKNextMark(p, 0, n); i + 5 <= n; i = OKNextMark(p, i + skip(p[i]), n)) {
         if (p[i] != 2) continue;
         int32_t d; memcpy(&d, p + i + 1, 4); const void *const *to = (const void *const *)(p + i + 1 + d);
         if (*to) continue;
@@ -160,4 +163,24 @@ __attribute__((constructor(101))) static void init(void) {
     const void *(*find)(const char *, size_t, const void *, const void *) = dlsym(RTLD_DEFAULT, "swift_getTypeByMangledNameInContext");
     find("Si", 2, NULL, NULL); uint8_t yes = (uint8_t)mark[3]; find("4None4NoneV", 11, NULL, NULL);
     ready = yes == 0 && (uint8_t)mark[3] == 1;
+}
+
+// SwiftUI compares views by their parts, and for that looks through the types of everything they hold. It keeps nothing
+// of what it finds inside: 285,000 of ChatGPT's 315,000 questions while it starts were asked before, 0.8 s on a thread next to
+// the main one. Only its questions, and only where the list of arguments is a type's own: another's may be used again.
+typedef const void *(*InContext)(const char *, size_t, const void *, const void *const *);
+static InContext lookUp; static uintptr_t graphStart, graphSize; static OKMemo types;
+static const void *lookUpOnce(const char *p, size_t n, const void *context, const void *const *args) {
+    if ((uintptr_t)__builtin_return_address(0) - graphStart >= graphSize || !context
+        || (args && (args[-1] != context || (uintptr_t)args[-2] - 0x200 > 2))) return lookUp(p, n, context, args);
+    const OKAnswer *e = OKRecall(&types, p, context, args); if (e) return e->answer;
+    const void *r = lookUp(p, n, context, args); if (r) OKRemember(&types, p, context, args, r, 0);
+    return r;
+}
+extern void ok_hook(void *function, void *replacement, void **original);
+__attribute__((constructor(103))) static void remember(void) {
+    Dl_info i; void *f = dlsym(dlopen("/System/Library/PrivateFrameworks/AttributeGraph.framework/AttributeGraph", RTLD_LAZY), "AGGraphCreate");
+    unsigned long size = 0; if (!f || !dladdr(f, &i)) return;
+    graphStart = (uintptr_t)getsegmentdata(i.dli_fbase, "__TEXT", &size); graphSize = size; if (!graphStart) return;
+    ok_hook(dlsym(RTLD_DEFAULT, "swift_getTypeByMangledNameInContext"), lookUpOnce, (void **)&lookUp);
 }

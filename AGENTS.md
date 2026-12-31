@@ -125,6 +125,11 @@ export THEOS=$HOME/theos PATH=/opt/homebrew/opt/make/libexec/gnubin:$PATH
 - Apps often take system functions through their own frameworks' re-exports; `compat.m` follows those (`OKPassedOn`).
 - iOS starts apps ahead of time and can freeze one while it loads, for minutes. Never give a launch a time limit. Launches frozen when okctl restarts are ended by `OKEndFrozen`.
 - An empty reference to a type (`names.m`, `leftOut`) is normal: the app does without it on the iOS it targets. In the log, `the type for X+offset isn't on this iOS` gives the import slot; look it up with `dyld_info -fixups`. `Swift found no type for …` right before a crash names the type to add.
+- Swift's answers to "does it conform" (`conforms.m`) and, for AttributeGraph only, "which type is this name" (`names.m`) are remembered in `memo.h`: ChatGPT asks 400,000 times while it starts. Never remember a no for a class, or past another library's loading.
+- What okctl changes in each app is worked out once, by `okctl compat prepare` a while after a start that had nothing prepared, and kept in `OK_PREPARED_DIR`. It counts for one build of the library's symbols and one iOS. Raise `kPreparedVersion` when `OKDecide` or the format changes. An import no library has must stay with its own library, only optional: looked up everywhere, dyld goes through a thousand libraries for each.
+- Tell an app about a trait change (`objc.m`) only when a trait it asked about really has another value at that object, and note the new value before calling it. Outlook's handlers set traits themselves: told about everything, they went round once a frame and used a whole CPU core.
+- A widget has one background. Apps mark parts inside it with `containerBackground` too; those must draw nothing, or they cover the rest. What a widget drew is in `SystemData/com.apple.chrono/timelines/` of its extension's container, as property lists with every text, colour and frame.
+- After a change to the library, look at each newer app's CPU use at rest as well: a loop shows no other sign. Give them 15 seconds; some work at full speed until then.
 - Views added only as markers (gesture, scroll probes) need `.allowsHitTesting(false)`: an app may move its content away from under them, and they then swallow every touch.
 - Dead taps while the view tree looks right: iOS 16's list rows remember where they were before the page moved (`listHit` in `newapi.m`). Tap at the old offset to check.
 - Newer option numbers can throw on iOS 16 instead of returning an error (`LAPolicy` 3 and 4, `addPolicies`).
@@ -164,7 +169,7 @@ export THEOS=$HOME/theos PATH=/opt/homebrew/opt/make/libexec/gnubin:$PATH
 
 Bump the version every time something user-visible ships (`1.6.10` → `1.6.11`).
 
-Check whether the Security page's user agents are still current ("Latest iOS" above all). They are fixed text in two places, `vendor/AntiDarkSword/ADSUserAgents.h` (the default) and `antidarkswordprefs/Resources/Root.plist` (the list). When one changes, add the old string to `ads_current_ua`, so a saved choice moves along. Safari on iOS 26 and later still says `iPhone OS 18_7`; only `Version/` follows iOS.
+Check whether the Security page's user agents are still current ("Latest iOS" above all). They are fixed text in two places, `vendor/AntiDarkSword/ADSUserAgents.h` (the default) and `antidarkswordprefs/Resources/Root.plist` (the list). When one changes, add the old string to `ads_current_ua`, so a saved choice moves along. `OK_IOS18` in `Shared/OKPrefs.h` (what newer-iOS apps are told) follows the last iOS 18 too. Safari on iOS 26 and later still says `iPhone OS 18_7`; only `Version/` follows iOS.
 
 1. Update the version in `control`, `docs/index.html` and `docs/depictions/com.okasi.okasikit.html`.
 2. In `docs/depictions/com.okasi.okasikit.json`:

@@ -15,6 +15,10 @@
 #include <os/lock.h>
 #include <pthread.h>
 #include <signal.h>
+#include <spawn.h>
+#include <stdatomic.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <sys/proc.h>
 #include <sys/event.h>
 #include <sys/sysctl.h>
@@ -23,6 +27,7 @@
 #import "../../Shared/OKCompat.h"
 #import "compat.h"
 
+extern char **environ;
 extern int proc_pidpath(int pid, void *buffer, uint32_t size);
 extern bool _dyld_shared_cache_contains_path(const char *path);
 typedef struct { uint64_t version, address, size; uint8_t uuid[16]; const char *path; uint64_t offset; } OKCachedLib;
@@ -87,23 +92,25 @@ static BOOL OKLeb(const uint8_t *b, uint32_t n, uint32_t *i, uint64_t *out) {
 // LC_DYLD_INFO bind opcodes. One "set library" opcode can serve several symbols, so the
 // whole run moves to flat lookup when any of them needs it; the size never changes.
 static BOOL OKRewriteOpcodes(uint8_t *b, uint32_t n, OKImport f) {
-    uint32_t i = 0, ordAt = 0, ordLen = 0; int ord = 0;
+    uint32_t i = 0, ordAt = 0, ordLen = 0, nameAt = 0; int ord = 0; BOOL named = NO, ask = NO;
     while (i < n) {
         uint32_t at = i; uint8_t op = b[i] & 0xf0, imm = b[i] & 0x0f; i++;
+        if (ask && op >= 0x90) {   // where it is used: some linkers name the function first and its library after that
+            ask = NO;
+            int r = f(ord, (const char *)b + nameAt + 1, b[nameAt] & 1);
+            if (r & 2) b[nameAt] |= 0x01;
+            if ((r & 1) && ordLen) memset(b + ordAt, 0x3e, ordLen);   // flat lookup
+        }
         uint64_t v;
         switch (op) {
-            case 0x10: ord = imm; ordAt = at; ordLen = 1; break;
-            case 0x20: if (!OKLeb(b, n, &i, &v)) return NO; ord = (int)v; ordAt = at; ordLen = i - at; break;
+            case 0x10: ord = imm; ordAt = at; ordLen = 1; ask = named; break;
+            case 0x20: if (!OKLeb(b, n, &i, &v)) return NO; ord = (int)v; ordAt = at; ordLen = i - at; ask = named; break;
             case 0x30: ord = imm ? (int8_t)(0xf0 | imm) : 0; ordLen = 0; break;
-            case 0x40: {
-                const char *name = (const char *)b + i;
+            case 0x40:
                 while (i < n && b[i]) i++;
                 if (i++ >= n) return NO;
-                int r = f(ord, name, imm & 1);
-                if (r & 2) b[at] |= 0x01;
-                if ((r & 1) && ordLen) memset(b + ordAt, 0x3e, ordLen);   // flat lookup
+                nameAt = at; named = ask = YES;
                 break;
-            }
             case 0x60: case 0x70: case 0x80: case 0xa0: if (!OKLeb(b, n, &i, NULL)) return NO; break;
             case 0xc0: if (!OKLeb(b, n, &i, NULL) || !OKLeb(b, n, &i, NULL)) return NO; break;
             case 0x00: case 0x50: case 0x90: case 0xb0: break;
@@ -308,51 +315,114 @@ static BOOL OKRewriteCommands(uint8_t *lc, uint32_t size, uint32_t ncmds) {
     return changed;
 }
 
+#pragma mark - Prepared changes
+
+// Working out what to change takes a quarter of a second for a large app, which stands still meanwhile. The answer is
+// the same each time, so it's kept: per app a file with, for each of its programs, which words of the import tables
+// change into what. It's made after the app's first start, by a short-lived okctl (OKPrepare), which also has the time to
+// find out what no library has. dyld would go through all thousand it has loaded for each of those.
+typedef struct { uint32_t magic, version; uint64_t names; uint8_t ios[16]; } OKPreparedHead;
+typedef struct { uint64_t program; uint32_t count, features; } OKPreparedProgram;   // that many changes follow
+typedef struct { uint32_t table : 2, word : 30, value; } OKChange;
+enum { kPreparedMagic = 0x4f4b5052, kPreparedVersion = 1 };
+
+static uint64_t OKLongHash(const void *p, size_t n) { const uint8_t *b = p; uint64_t h = 14695981039346656037ull; for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 1099511628211ull; return h; }
+static OKPreparedHead OKPreparedNow(OKNames *syms) {
+    OKPreparedHead h = { kPreparedMagic, kPreparedVersion, OKLongHash(syms->text.bytes, syms->text.length), {0} };
+    _dyld_get_shared_cache_uuid(h.ios); return h;
+}
+// exe: any program inside the app; its extensions share the app's file.
+static NSString *OKPreparedPath(NSString *exe) {
+    NSString *root = @"/Bundle/Application/"; NSRange at = [exe rangeOfString:root]; if (at.location == NSNotFound) return nil;
+    NSString *id = [exe substringFromIndex:NSMaxRange(at)].pathComponents.firstObject;
+    return id.length == 36 ? [OK_PREPARED_DIR stringByAppendingPathComponent:id] : nil;
+}
+static NSData *OKPrepared(NSString *exe, OKNames *syms) {   // nil when there is none, or it is for another iOS or version of ours
+    NSString *path = OKPreparedPath(exe); NSData *d = path ? [NSData dataWithContentsOfFile:path] : nil;
+    if (d.length < sizeof(OKPreparedHead)) return nil;
+    OKPreparedHead now = OKPreparedNow(syms); return memcmp(d.bytes, &now, sizeof now) ? nil : d;
+}
+static const OKPreparedProgram *OKPreparedFind(NSData *d, uint64_t program) {
+    const uint8_t *b = d.bytes; size_t n = d.length;
+    for (size_t i = sizeof(OKPreparedHead); i + sizeof(OKPreparedProgram) <= n;) {
+        const OKPreparedProgram *p = (const void *)(b + i); i += sizeof *p;
+        if (p->count > (n - i) / sizeof(OKChange)) return NULL;
+        if (p->program == program) return p;
+        i += p->count * sizeof(OKChange);
+    }
+    return NULL;
+}
+
+// What to do about an import: 0 leave it alone, else the bits for OKImport. somewhere: whether any library has it; NULL:
+// not known.
+typedef BOOL (^OKSomewhere)(const char *name);
+static int OKDecide(const OKAsked *asked, int count, OKNames *syms, int ord, const char *name, NSUInteger *features, OKSomewhere somewhere) {
+    const OKAsked *l = ord > 0 && ord <= count ? asked + ord : asked;
+    if (!l->system && !(l->passed && [l->passed containsObject:@(name) ?: @""])) return 0;   // the app's own frameworks
+    if (OKHasName(syms, name)) { ++*features; return 3; }
+    if (OKExports(l->exports, name, 0)) return 0;
+    // For the rest every loaded library, not only ours: iOS 17 also moved API between libraries (libswiftUIKit
+    // into UIKit, libswiftNetwork into Network). What's still missing is left out rather than fatal.
+    return somewhere && !somewhere(name) ? 2 : 3;
+}
+
 #pragma mark - Launch
 
 static struct { dispatch_semaphore_t wake; int announced, watching; void (^log)(NSString *); } gExt;
 
 // Redirect the missing imports of one program or framework in another process, before dyld links it.
 // Returns nil, or why it couldn't.
-static NSString *OKFixImage(task_t task, mach_vm_address_t base, NSString *exe, OKNames *syms, NSUInteger *moved, BOOL *embeds) {
+static NSString *OKFixImage(task_t task, mach_vm_address_t base, NSString *exe, OKNames *syms, NSData *prepared, NSUInteger *moved, BOOL *embeds) {
     struct mach_header_64 h = {0}; mach_vm_size_t got = 0; kern_return_t kr;
     if (mach_vm_read_overwrite(task, base, sizeof h, (mach_vm_address_t)&h, &got) || h.magic != MH_MAGIC_64 || h.sizeofcmds > (4u << 20)) return @"unreadable header";
     OKTables t; NSMutableArray *libs = [NSMutableArray array]; NSString *err = nil;
     uint8_t *lc = malloc(h.sizeofcmds); OKAsked *asked = NULL;
     if (mach_vm_read_overwrite(task, base + sizeof h, h.sizeofcmds, (mach_vm_address_t)lc, &got) || !OKParseCommands(lc, h.sizeofcmds, h.ncmds, &t, libs)) { err = @"unreadable load commands"; goto out; }
     if (embeds) for (NSString *l in libs) if ([l hasPrefix:@"@"]) *embeds = YES;   // frameworks of its own
+    const OKPreparedProgram *known = prepared ? OKPreparedFind(prepared, OKLongHash(lc, h.sizeofcmds)) : NULL;   // the commands hold its UUID
     if (OKRewriteCommands(lc, h.sizeofcmds, h.ncmds)) {
         mach_vm_size_t len = (sizeof h + h.sizeofcmds + vm_page_mask) & ~(mach_vm_size_t)vm_page_mask;
         if ((kr = mach_vm_protect(task, base, len, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY))
             || (kr = mach_vm_write(task, base + sizeof h, (vm_offset_t)lc, h.sizeofcmds))) { err = [NSString stringWithFormat:@"couldn't change its libraries (%d)", kr]; goto out; }
         mach_vm_protect(task, base, len, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
     }
-    asked = OKAskedLibs(libs, exe); int count = (int)libs.count;
+    if (!known) asked = OKAskedLibs(libs, exe);
+    int count = (int)libs.count; const OKChange *change = known ? (const void *)(known + 1) : NULL, *last = known ? change + known->count : NULL;
+    if (known) *moved += known->features;
     for (int i = 0; i < 3 && !err; i++) {
         uint32_t n = t.size[i];
         if (!n) continue;
         if (n > OK_MAX_TABLE || t.off[i] < t.linkeditOff) { err = @"unexpected import table"; break; }
-        mach_vm_address_t at = base - t.text + t.linkedit + (t.off[i] - t.linkeditOff);
-        uint8_t *b = malloc(n);
-        __block NSUInteger k = 0;
-        OKImport f = ^int(int ord, const char *name, BOOL optional) {
-            OKAsked *l = ord > 0 && ord <= count ? asked + ord : asked;
-            if (!l->system && !(l->passed && [l->passed containsObject:@(name) ?: @""])) return 0;   // the app's own frameworks
-            if (OKHasName(syms, name)) k++;
-            else if (OKExports(l->exports, name, 0)) return 2;
-            // For the rest every loaded library, not only ours: iOS 17 also moved API between libraries (libswiftUIKit
-            // into UIKit, libswiftNetwork into Network). What's still missing is left out rather than fatal.
-            return 3;
-        };
-        if (mach_vm_read_overwrite(task, at, n, (mach_vm_address_t)b, &got)) err = @"unreadable import table";
-        else if (!(i == 2 ? OKRewriteChained(b, n, f) : OKRewriteOpcodes(b, n, f))) err = @"unknown import format";
+        const OKChange *first = change; while (change < last && change->table == i) change++;
+        if (known && first == change) continue;
+        mach_vm_address_t at = base - t.text + t.linkedit + (t.off[i] - t.linkeditOff), from = at, to = at + n;
+        if (known) {   // only the pages that change
+            if ((uint64_t)change[-1].word * 4 + 4 > n) { err = @"prepared for another version"; break; }
+            from = MAX(at, (at + first->word * 4ull) & ~(mach_vm_address_t)vm_page_mask); to = MIN(to, (at + change[-1].word * 4ull + 4 + vm_page_mask) & ~(mach_vm_address_t)vm_page_mask);
+        }
+        uint8_t *b = malloc(to - from); NSUInteger features = 0, *k = &features;
+        for (int tries = 0; (kr = mach_vm_read_overwrite(task, from, to - from, (mach_vm_address_t)b, &got)) && tries < 20; tries++) usleep(2000);   // reading it from storage can fail for a moment
+        if (kr) err = [NSString stringWithFormat:@"unreadable import table (%d)", kr];
+        else if (known) for (const OKChange *c = first; c < change; c++) { uint64_t p = at + c->word * 4ull - from; uint32_t v = c->value; if (p + 4 <= to - from) memcpy(b + p, &v, 4); }
         else {
-            mach_vm_address_t pg = at & ~(mach_vm_address_t)vm_page_mask, end = (at + n + vm_page_mask) & ~(mach_vm_address_t)vm_page_mask;
+            OKImport f = ^int(int ord, const char *name, BOOL optional) { return OKDecide(asked, count, syms, ord, name, k, nil); };
+            if (!(i == 2 ? OKRewriteChained(b, n, f) : OKRewriteOpcodes(b, n, f))) err = @"unknown import format";
+        }
+        if (!err) {
+            mach_vm_address_t pg = from & ~(mach_vm_address_t)vm_page_mask, end = (to + vm_page_mask) & ~(mach_vm_address_t)vm_page_mask;
             // VM_PROT_COPY: a private copy for this process; the file isn't written.
-            if ((kr = mach_vm_protect(task, pg, end - pg, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY))
-                || (kr = mach_vm_write(task, at, (vm_offset_t)b, n))) err = [NSString stringWithFormat:@"couldn't change the import table (%d)", kr];
+            if ((kr = mach_vm_protect(task, pg, end - pg, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY))) err = @"-";
+            const OKChange *c = first;
+            for (mach_vm_address_t p = from; p < to && !kr;) {
+                mach_vm_address_t next = MIN(to, (p + vm_page_size) & ~(mach_vm_address_t)vm_page_mask);
+                BOOL touched = !known; while (c < change && at + c->word * 4ull < next) { touched = YES; c++; }
+                if (known && c > first && at + c[-1].word * 4ull + 4 > p) touched = YES;   // one across two pages
+                if (touched) kr = mach_vm_write(task, p, (vm_offset_t)(b + (p - from)), (mach_msg_type_number_t)(next - p));
+                p = next;
+            }
+            if (kr) err = [NSString stringWithFormat:@"couldn't change the import table (%d)", kr];
             mach_vm_protect(task, pg, end - pg, FALSE, VM_PROT_READ);
-            *moved += k;
+            *moved += features;
         }
         free(b);
     }
@@ -393,7 +463,7 @@ static kern_return_t OKBreak(thread_t th, mach_vm_address_t at, BOOL step) {
     return thread_set_state(th, ARM_DEBUG_STATE64, (thread_state_t)&d, ARM_DEBUG_STATE64_COUNT);
 }
 
-typedef struct { task_t task; thread_t thread; mach_port_t port; mach_vm_address_t hook; void *syms; char name[64]; } OKFollow;
+typedef struct { task_t task; thread_t thread; mach_port_t port; mach_vm_address_t hook; void *syms, *prepared; char name[64]; } OKFollow;
 
 // The thread stopped at the function (0: loading, count, list of images). Returns whether that was for the frameworks.
 static BOOL OKLoaded(OKFollow *f) {
@@ -412,7 +482,7 @@ static BOOL OKLoaded(OKFollow *f) {
         }
         uint32_t type = 0;
         if (!strstr(path, "/Bundle/Application/") || mach_vm_read_overwrite(f->task, head + offsetof(struct mach_header_64, filetype), 4, (mach_vm_address_t)&type, &got) || type == MH_EXECUTE) continue;
-        NSString *err = OKFixImage(f->task, head, @(path) ?: @"", (__bridge OKNames *)f->syms, &moved, NULL);
+        NSString *err = OKFixImage(f->task, head, @(path) ?: @"", (__bridge OKNames *)f->syms, (__bridge NSData *)f->prepared, &moved, NULL);
         if (err) gExt.log([NSString stringWithFormat:@"newer-iOS app %s: %s: %@", f->name, strrchr(path, '/') + 1, err]);
         count++; ours = YES;
     }
@@ -459,18 +529,18 @@ static void *OKFollowThread(void *arg) {
     }
     mach_port_mod_refs(mach_task_self(), f->port, MACH_PORT_RIGHT_RECEIVE, -1);
     mach_port_deallocate(mach_task_self(), f->thread); mach_port_deallocate(mach_task_self(), f->task);
-    CFRelease(f->syms); free(f);
+    CFRelease(f->syms); if (f->prepared) CFRelease(f->prepared); free(f);
     return NULL;
 }
 
-static NSString *OKFixFrameworks(task_t task, const char *name, OKNames *syms) {
+static NSString *OKFixFrameworks(task_t task, const char *name, OKNames *syms, NSData *prepared) {
     mach_vm_address_t hook = OKDebuggerHook(task);
     if (!hook) return @"runs another dyld";
     thread_act_array_t all = NULL; mach_msg_type_number_t n = 0;
     kern_return_t kr = task_threads(task, &all, &n);
     if (kr || !n) return [NSString stringWithFormat:@"no threads (%d)", kr];
     OKFollow *f = calloc(1, sizeof *f);
-    f->task = task; f->thread = all[0]; f->hook = hook; f->syms = (void *)CFBridgingRetain(syms); strlcpy(f->name, name, sizeof f->name);
+    f->task = task; f->thread = all[0]; f->hook = hook; f->syms = (void *)CFBridgingRetain(syms); f->prepared = prepared ? (void *)CFBridgingRetain(prepared) : NULL; strlcpy(f->name, name, sizeof f->name);
     for (mach_msg_type_number_t i = 1; i < n; i++) mach_port_deallocate(mach_task_self(), all[i]);
     vm_deallocate(mach_task_self(), (vm_address_t)all, n * sizeof *all);
     mach_port_mod_refs(mach_task_self(), task, MACH_PORT_RIGHT_SEND, 1);
@@ -487,7 +557,7 @@ static NSString *OKFixFrameworks(task_t task, const char *name, OKNames *syms) {
     OKBreak(f->thread, 0, NO);
     mach_port_mod_refs(mach_task_self(), f->port, MACH_PORT_RIGHT_RECEIVE, -1);
     mach_port_deallocate(mach_task_self(), f->thread); mach_port_deallocate(mach_task_self(), task);
-    CFRelease(f->syms); free(f);
+    CFRelease(f->syms); if (f->prepared) CFRelease(f->prepared); free(f);
     return [NSString stringWithFormat:@"can't stop at its frameworks (%d)", kr];
 }
 
@@ -503,6 +573,16 @@ static BOOL OKClaimed(pid_t pid, BOOL claim) {
 }
 static BOOL OKClaim(pid_t pid) { return !OKClaimed(pid, YES); }
 
+// Have `okctl compat prepare` see to the apps nothing is prepared for, once things are quiet.
+static void OKPrepareSoon(int seconds) {
+    static _Atomic BOOL waiting; if (atomic_exchange(&waiting, YES)) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        waiting = NO;
+        char *args[] = { "/var/jb/usr/libexec/okctl", "compat", "prepare", NULL }; pid_t pid; int st;
+        if (!posix_spawn(&pid, args[0], NULL, NULL, args, environ)) waitpid(pid, &st, 0);
+    });
+}
+
 // Redirect the suspended process's missing imports. Returns nil, or why it couldn't.
 static NSString *OKCompatPrepare(pid_t pid, const char *path, OKNames *syms, NSUInteger *moved) {
     mach_port_t task = MACH_PORT_NULL;
@@ -517,9 +597,9 @@ static NSString *OKCompatPrepare(pid_t pid, const char *path, OKNames *syms, NSU
         if (!mach_vm_read_overwrite(task, a, sizeof h, (mach_vm_address_t)&h, &got) && h.magic == MH_MAGIC_64 && h.filetype == MH_EXECUTE) { base = a; break; }
         a += sz;
     }
-    BOOL embeds = NO;
-    NSString *err = base ? OKFixImage(task, base, @(path) ?: @"", syms, moved, &embeds) : @"no main executable";
-    if (!err && embeds) err = OKFixFrameworks(task, strrchr(path, '/') ? strrchr(path, '/') + 1 : path, syms);
+    BOOL embeds = NO; NSData *prepared = OKPrepared(@(path) ?: @"", syms); if (!prepared) OKPrepareSoon(10);
+    NSString *err = base ? OKFixImage(task, base, @(path) ?: @"", syms, prepared, moved, &embeds) : @"no main executable";
+    if (!err && embeds) err = OKFixFrameworks(task, strrchr(path, '/') ? strrchr(path, '/') + 1 : path, syms, prepared);
     mach_port_deallocate(mach_task_self(), task);
     return err;
 }
@@ -800,6 +880,7 @@ void OKCompatWatch(void (^log)(NSString *)) {
     notify_register_check(OK_NOTIFY_COMPAT_READY, &ready);
     notify_set_state(ready, (uint64_t)getpid());
     notify_post(OK_NOTIFY_COMPAT_READY);
+    OKPrepareSoon(60);
 }
 
 #pragma mark - okctl compat
@@ -885,5 +966,91 @@ int OKCompatCLI(int verbose) {
             if ([x hasSuffix:@".appex"]) found += OKCompatReport([[app stringByAppendingPathComponent:dir] stringByAppendingPathComponent:x], @"  ", syms, verbose);
     }
     if (!found) printf("no installed app needs a newer iOS\n");
+    return 0;
+}
+
+#pragma mark - okctl compat prepare
+
+// The changes for one program, added to out. NO if it isn't one we can read.
+static BOOL OKPrepareProgram(NSString *exe, OKNames *syms, OKSomewhere somewhere, NSMutableData *out) {
+    NSData *d = [NSData dataWithContentsOfFile:exe options:NSDataReadingMappedAlways error:nil];
+    const uint8_t *m = d.bytes; const struct mach_header_64 *h = (const void *)m;
+    OKTables t; NSMutableArray<NSString *> *libs = [NSMutableArray array];
+    if (d.length < sizeof *h || h->magic != MH_MAGIC_64 || sizeof *h + (uint64_t)h->sizeofcmds > d.length || !OKParseCommands(m + sizeof *h, h->sizeofcmds, h->ncmds, &t, libs)) return NO;
+    OKPreparedProgram p = { OKLongHash(m + sizeof *h, h->sizeofcmds), 0, 0 };
+    OKAsked *asked = OKAskedLibs(libs, exe); int count = (int)libs.count; BOOL ok = YES;
+    NSMutableData *changes = [NSMutableData data]; NSUInteger features = 0, *k = &features;
+    for (int i = 0; i < 3 && ok; i++) {
+        uint32_t n = t.size[i]; if (!n) continue;
+        if (n > OK_MAX_TABLE || (uint64_t)t.off[i] + n > d.length) { ok = NO; break; }
+        uint8_t *b = malloc(n); memcpy(b, m + t.off[i], n);
+        OKImport f = ^int(int ord, const char *name, BOOL optional) { return OKDecide(asked, count, syms, ord, name, k, somewhere); };
+        ok = i == 2 ? OKRewriteChained(b, n, f) : OKRewriteOpcodes(b, n, f);
+        if (ok && n % 4 && memcmp(b + n / 4 * 4, m + t.off[i] + n / 4 * 4, n % 4)) ok = NO;   // never seen: those end in zeros
+        for (uint32_t w = 0; ok && w < n / 4; w++) {
+            uint32_t was, is; memcpy(&was, m + t.off[i] + w * 4, 4); memcpy(&is, b + w * 4, 4);
+            if (was != is) { OKChange c = { (uint32_t)i, w, is }; [changes appendBytes:&c length:sizeof c]; }
+        }
+        free(b);
+    }
+    free(asked); if (!ok) return NO;
+    p.count = (uint32_t)(changes.length / sizeof(OKChange)); p.features = (uint32_t)features;
+    [out appendBytes:&p length:sizeof p]; [out appendData:changes]; return YES;
+}
+
+int OKCompatPrepareCLI(void) {
+    if (!OKCompatSupported()) return 0;
+    pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+    OKNames *syms = OKCompatSymbols(); if (!syms) return 1;
+    NSFileManager *fm = NSFileManager.defaultManager; NSString *root = @"/var/containers/Bundle/Application";
+    if (mkdir(OK_PREPARED_DIR.UTF8String, 0755) && errno != EEXIST) { [fm createDirectoryAtPath:OK_PREPARED_DIR withIntermediateDirectories:YES attributes:nil error:nil]; }
+    NSArray *ids = [fm contentsOfDirectoryAtPath:root error:nil]; if (!ids.count) return 1;
+    for (NSString *old in [fm contentsOfDirectoryAtPath:OK_PREPARED_DIR error:nil]) if (![ids containsObject:old]) [fm removeItemAtPath:[OK_PREPARED_DIR stringByAppendingPathComponent:old] error:nil];   // updated or removed apps
+    NSMutableArray<OKSystemExports *> *system = nil;
+    OKPreparedHead head = OKPreparedNow(syms);
+    for (NSString *id in ids) for (NSString *a in [fm contentsOfDirectoryAtPath:[root stringByAppendingPathComponent:id] error:nil]) @autoreleasepool {
+        if (![a hasSuffix:@".app"]) continue;
+        NSString *app = [[root stringByAppendingPathComponent:id] stringByAppendingPathComponent:a];
+        NSMutableArray *exes = [NSMutableArray array]; BOOL newer = NO;
+        NSMutableArray *bundles = [NSMutableArray arrayWithObject:app];
+        for (NSString *dir in @[ @"PlugIns", @"Extensions" ]) for (NSString *x in [fm contentsOfDirectoryAtPath:[app stringByAppendingPathComponent:dir] error:nil])
+            if ([x hasSuffix:@".appex"]) [bundles addObject:[[app stringByAppendingPathComponent:dir] stringByAppendingPathComponent:x]];
+        for (NSString *b in bundles) {
+            NSString *n = [NSDictionary dictionaryWithContentsOfFile:[b stringByAppendingPathComponent:@"Info.plist"]][@"CFBundleExecutable"]; if (![n isKindOfClass:NSString.class]) continue;
+            n = [b stringByAppendingPathComponent:n]; if (OKNewerAppMinimum(n)) { newer = YES; [exes addObject:n]; }
+        }
+        if (!newer || OKPrepared(exes[0], syms)) continue;
+        for (NSString *b in bundles) [exes addObjectsFromArray:OKFrameworks(b)];
+        if (!system) {   // every library iOS has
+            uint8_t uuid[16]; _dyld_get_shared_cache_uuid(uuid); NSMutableArray *paths = [NSMutableArray array]; system = [NSMutableArray array];
+            dyld_shared_cache_iterate_text(uuid, ^(const OKCachedLib *l) { [paths addObject:@(l->path) ?: @""]; });
+            for (NSString *p in paths) { OKSystemExports *x = OKExportsOf(p.UTF8String, 0); if (x && (x->size || x->also.count)) [system addObject:x]; }
+        }
+        // And what the app brings itself.
+        NSMutableArray<OKSystemExports *> *own = [NSMutableArray array]; NSMutableArray *open = [NSMutableArray array];
+        for (NSString *e in exes) {
+            NSData *d = [NSData dataWithContentsOfFile:e options:NSDataReadingMappedAlways error:nil]; const struct mach_header_64 *h = d.bytes; if (d.length < sizeof *h || h->magic != MH_MAGIC_64 || sizeof *h + (uint64_t)h->sizeofcmds > d.length) continue;
+            const uint8_t *q = (const void *)(h + 1);
+            for (uint32_t i = 0; i < h->ncmds && ((const struct load_command *)q)->cmdsize; q += ((const struct load_command *)q)->cmdsize, i++) {
+                const struct load_command *l = (const void *)q; uint32_t off = 0, size = 0;
+                if (l->cmd == LC_DYLD_EXPORTS_TRIE) { off = ((const struct linkedit_data_command *)q)->dataoff; size = ((const struct linkedit_data_command *)q)->datasize; }
+                else if (l->cmd == LC_DYLD_INFO_ONLY || l->cmd == LC_DYLD_INFO) { off = ((const struct dyld_info_command *)q)->export_off; size = ((const struct dyld_info_command *)q)->export_size; }
+                if (!size || (uint64_t)off + size > d.length) continue;
+                OKSystemExports *x = [OKSystemExports new]; x->trie = (const uint8_t *)h + off; x->size = size; [own addObject:x]; [open addObject:d];
+            }
+        }
+        NSMutableDictionary *asked = [NSMutableDictionary dictionary];
+        OKSomewhere somewhere = ^BOOL(const char *name) {
+            NSString *s = @(name); NSNumber *had = s ? asked[s] : nil; if (had) return had.boolValue;
+            BOOL yes = NO;
+            for (OKSystemExports *x in own) if ((yes = OKExports(x, name, 0))) break;
+            if (!yes) for (OKSystemExports *x in system) if ((yes = OKExports(x, name, 0))) break;
+            if (s) asked[s] = @(yes); return yes;
+        };
+        NSMutableData *out = [NSMutableData dataWithBytes:&head length:sizeof head]; int bad = 0;
+        for (NSString *e in exes) @autoreleasepool { if (!OKPrepareProgram(e, syms, somewhere, out)) { bad++; printf("  can't read %s\n", e.lastPathComponent.UTF8String); } }
+        [out writeToFile:OKPreparedPath(exes[0]) atomically:YES];
+        printf("%s: %lu programs, %lu KB\n", a.UTF8String, (unsigned long)exes.count - bad, (unsigned long)out.length / 1024);
+    }
     return 0;
 }

@@ -17,6 +17,8 @@
 // Dopamine's rootlesshooks make cfprefsd keep non-Apple domains under /var/jb,
 // but not every process sees that redirect, so read whichever file is newer.
 #define OK_PREFS_PATH_JB        @"/var/jb/var/mobile/Library/Preferences/com.okasi.okasikit.plist"
+// The last iOS 18, which apps that need a newer iOS than this one are told they run on.
+#define OK_IOS18 @"18.7.13"
 #define OK_NOTIFY_APPLY         "com.okasi.okasikit/apply"
 #define OK_NOTIFY_CONT_REQUEST  "com.okasi.okasikit/containers-request"
 #define OK_NOTIFY_CONT_CHANGED  "com.okasi.okasikit/containers-changed"

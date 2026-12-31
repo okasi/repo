@@ -87,8 +87,23 @@ extension UIAction {
   public static func okMake(_ title: __owned String, _ subtitle: __owned String?, _ image: __owned UIImage?, _ selected: __owned UIImage?, _ id: __owned Identifier?, _ long: __owned String?, _ attributes: Attributes, _ state: State, _ handler: @escaping UIActionHandler) -> UIAction {
     UIAction(title: title, subtitle: subtitle, image: state == .on ? selected ?? image : image, identifier: id, discoverabilityTitle: long, attributes: attributes, state: state, handler: handler) } }
 
+extension UICommand {
+  @_silgen_name("$sSo9UICommandC5UIKitE5title8subtitle5image13selectedImage6action12propertyList10alternates20discoverabilityTitle10attributes5stateABSS_SSSgSo7UIImageCSgAQ10ObjectiveC8SelectorVypSgSaySo0A9AlternateCGANSo23UIMenuElementAttributesVSo0tU5StateVtcfC")
+  public static func okMake(_ title: __owned String, _ subtitle: __owned String?, _ image: __owned UIImage?, _ selected: __owned UIImage?, _ action: Selector, _ list: __owned Any?, _ alternates: __owned [UICommandAlternate], _ long: __owned String?, _ attributes: UIMenuElement.Attributes, _ state: UIMenuElement.State) -> UICommand {
+    UICommand(title: title, subtitle: subtitle, image: state == .on ? selected ?? image : image, action: action, propertyList: list, alternates: alternates, discoverabilityTitle: long, attributes: attributes, state: state) } }
+
 // MARK: queues
+@_silgen_name("dispatch_async_and_wait_f") func okAsyncAndWait(_ q: DispatchQueue, _ context: UnsafeMutableRawPointer?, _ work: @convention(c) (UnsafeMutableRawPointer?) -> ())
+@_silgen_name("dispatch_barrier_async_and_wait_f") func okBarrierAsyncAndWait(_ q: DispatchQueue, _ context: UnsafeMutableRawPointer?, _ work: @convention(c) (UnsafeMutableRawPointer?) -> ())
 extension DispatchQueue {
+  public func asyncAndWait<T>(execute work: () throws -> T) rethrows -> T { try okWait(okAsyncAndWait, work) { throw $0 } }
+  public func asyncAndWait<T>(flags: DispatchWorkItemFlags, execute work: () throws -> T) rethrows -> T { try okWait(flags.contains(.barrier) ? okBarrierAsyncAndWait : okAsyncAndWait, work) { throw $0 } }
+  func okWait<T>(_ start: (DispatchQueue, UnsafeMutableRawPointer?, @convention(c) (UnsafeMutableRawPointer?) -> ()) -> (), _ work: () throws -> T, _ rescue: (any Error) throws -> T) rethrows -> T {
+    var r: Result<T, any Error>?
+    withoutActuallyEscaping(work) { w in
+      var run: () -> () = { r = Result { try w() } }
+      withUnsafeMutablePointer(to: &run) { start(self, $0) { $0!.assumingMemoryBound(to: (() -> ()).self).pointee() } } }
+    switch r! { case .success(let v): return v; case .failure(let e): return try rescue(e) } }
   public func asyncUnsafe(group: DispatchGroup? = nil, qos: DispatchQoS = .unspecified, flags: DispatchWorkItemFlags = [], execute work: @escaping @convention(block) () -> Void) { nonisolated(unsafe) let w = work; async(group: group, qos: qos, flags: flags) { w() } }
   public func asyncAfterUnsafe(deadline: DispatchTime, qos: DispatchQoS = .unspecified, flags: DispatchWorkItemFlags = [], execute work: @escaping @convention(block) () -> Void) { nonisolated(unsafe) let w = work; asyncAfter(deadline: deadline, qos: qos, flags: flags) { w() } }
   public func asyncAfterUnsafe(wallDeadline: DispatchWallTime, qos: DispatchQoS = .unspecified, flags: DispatchWorkItemFlags = [], execute work: @escaping @convention(block) () -> Void) { nonisolated(unsafe) let w = work; asyncAfter(wallDeadline: wallDeadline, qos: qos, flags: flags) { w() } } }

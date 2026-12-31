@@ -7,9 +7,9 @@
 //    here before anything reads them; otherwise this does nothing.
 //
 // 2. Version reporting. For App Store apps whose MinimumOSVersion is newer
-//    than this iOS (installed through OkasiKit's installd bypass), report that
-//    minimum version to the app's own version checks so it doesn't refuse to
-//    start. Only UIDevice / NSProcessInfo are spoofed; Swift #available and
+//    than this iOS (installed through OkasiKit's installd bypass), report the
+//    last iOS 18 to the app's own version checks, so it neither refuses to
+//    start nor asks for an update; an app for a later iOS gets its minimum. Only UIDevice / NSProcessInfo are spoofed; Swift #available and
 //    @available keep the real version so the app doesn't call missing APIs.
 //
 // 3. Animation speed inside apps (every app, including Settings): short,
@@ -286,6 +286,7 @@ static void OKVersion(NSDictionary *prefs) {
     NSOperatingSystemVersion real = [NSProcessInfo processInfo].operatingSystemVersion;
     NSString *realS = [NSString stringWithFormat:@"%ld.%ld.%ld", (long)real.majorVersion, (long)real.minorVersion, (long)real.patchVersion];
     if ([minimum compare:realS options:NSNumericSearch] != NSOrderedDescending) return;
+    if ([minimum compare:OK_IOS18 options:NSNumericSearch] == NSOrderedAscending) minimum = OK_IOS18;
     NSArray *p = [minimum componentsSeparatedByString:@"."];
     gFakeV = (NSOperatingSystemVersion){ [p[0] integerValue], p.count > 1 ? [p[1] integerValue] : 0, p.count > 2 ? [p[2] integerValue] : 0 };
     gFake = minimum;

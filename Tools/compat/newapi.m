@@ -469,6 +469,7 @@ static id traitValue(Class t) {
     id v; @synchronized (customTraits()) { v = customTraits()[NSStringFromClass(t)]; }
     return v ?: [t respondsToSelector:@selector(defaultValue)] && strcmp([t methodSignatureForSelector:@selector(defaultValue)].methodReturnType, "@") == 0 ? [t performSelector:@selector(defaultValue)] : nil;
 }
+id ok_objc_trait(NSString *n) { Class c = NSClassFromString(n); return c ? traitValue(c) : nil; }
 extern void ok_traits_changed(void);
 @interface OKTraitEdits : NSObject @property (strong) NSMutableArray *made; @property (weak) id owner; @end
 @implementation OKTraitEdits
@@ -480,7 +481,7 @@ extern void ok_traits_changed(void);
 - (NSInteger)valueForNSIntegerTrait:(Class)t { return [traitValue(t) integerValue]; }
 - (CGFloat)valueForCGFloatTrait:(Class)t { return [traitValue(t) doubleValue]; }
 - (BOOL)containsTrait:(Class)t { @synchronized (customTraits()) { return customTraits()[NSStringFromClass(t)] != nil; } }
-- (void)removeTrait:(Class)t { @synchronized (customTraits()) { [customTraits() removeObjectForKey:NSStringFromClass(t)]; } }
+- (void)removeTrait:(Class)t { @synchronized (customTraits()) { [customTraits() removeObjectForKey:NSStringFromClass(t)]; } if (_owner) ok_traits_changed(); }
 - (void)setUserInterfaceStyle:(UIUserInterfaceStyle)s { [_made addObject:[UITraitCollection traitCollectionWithUserInterfaceStyle:s]]; if ([_owner respondsToSelector:@selector(setOverrideUserInterfaceStyle:)]) [_owner setOverrideUserInterfaceStyle:s]; }
 - (void)setPreferredContentSizeCategory:(NSString *)c { [_made addObject:[UITraitCollection traitCollectionWithPreferredContentSizeCategory:c]]; }
 - (void)setHorizontalSizeClass:(UIUserInterfaceSizeClass)c { [_made addObject:[UITraitCollection traitCollectionWithHorizontalSizeClass:c]]; }

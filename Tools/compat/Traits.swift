@@ -63,7 +63,13 @@ extension UIMutableTraits {
 // iOS 16's trait collections can already carry named values of an app's own, and views and view
 // controllers pass them on to what's inside them. Only the Swift way to them is new.
 final class OKTraitBox: NSObject { let v: Any; init(_ v: Any) { self.v = v }
-  override func isEqual(_ o: Any?) -> Bool { guard let o = o as? OKTraitBox else { return false }; if o === self { return true }; guard let a = v as? AnyHashable, let b = o.v as? AnyHashable else { return false }; return a == b }
+  override func isEqual(_ o: Any?) -> Bool { guard let o = o as? OKTraitBox else { return false }; if o === self { return true }; if let a = v as? AnyHashable, let b = o.v as? AnyHashable { return a == b }; return OKTraitBox.same(v, o.v) }
+  // Values that can only be compared, or not even that: then by what they are made of, as setting the same one again is no change.
+  static func same(_ a: Any, _ b: Any) -> Bool {
+    func e<T: Equatable>(_ x: T) -> Bool { (b as? T) == x }
+    if let x = a as? any Equatable { return e(x) }
+    func m<T>(_ x: T) -> Bool { guard type(of: a) == type(of: b), var y = b as? T else { return false }; var x = x; return withUnsafeBytes(of: &x) { p in withUnsafeBytes(of: &y) { p.elementsEqual($0) } } }
+    return _openExistential(a, do: m) }
   override var hash: Int { (v as? AnyHashable)?.hashValue ?? 0 } }
 typealias OKValues = [ObjectIdentifier: OKTraitBox]
 @_silgen_name("ok_trait_value") func okTraitValue(_ t: UITraitCollection, _ name: NSString) -> Unmanaged<AnyObject>?
@@ -139,7 +145,7 @@ public struct UITraitOverrides: UIMutableTraits { let owner: AnyObject
       else if let p = owner as? UIPresentationController { p.overrideTraitCollection = UITraitCollection(traitsFrom: [p.overrideTraitCollection ?? .init(), m(s)]) }
       return }
     custom(ObjectIdentifier(t), OKTraitBox(v)) }
-  func custom(_ i: ObjectIdentifier, _ v: OKTraitBox?) { let s = ids; s.values[i] = v
+  func custom(_ i: ObjectIdentifier, _ v: OKTraitBox?) { let s = ids; if let v, s.values[i] == v { return }; s.values[i] = v
     okTraitOverride(owner, s.values.isEmpty ? nil : UITraitCollection(traitsFrom: okCustomTraits(s.values)))
     if owner is UIWindow || owner is UIWindowScene { OKCustom.set(i, v, sure: true) } else if let c = owner as? UIViewController, c.parent == nil { OKCustom.set(i, v, sure: false) }
     okTraitsChanged() }
@@ -155,7 +161,11 @@ public struct UITraitOverrides: UIMutableTraits { let owner: AnyObject
 
 // MARK: change registration
 @_silgen_name("ok_register_traits") func okRegister(_ o: AnyObject, _ names: NSArray, _ h: @escaping @convention(block) (AnyObject, UITraitCollection) -> ()) -> Unmanaged<AnyObject>
-func okNames(_ t: [any UITraitDefinition.Type]) -> NSArray { t.map { String(describing: $0) } as NSArray }
+func okNames(_ t: [any UITraitDefinition.Type]) -> NSArray { t.map { $0 is any OKSystemTrait.Type ? String(describing: $0) as NSString : okTraitName(ObjectIdentifier($0)) } as NSArray }
+@_silgen_name("ok_custom_value") func okCustomValue(_ t: UITraitCollection, _ name: NSString) -> Unmanaged<AnyObject>? {
+  if let v = okTraitValue(t, name) ?? t.okAround.flatMap({ okTraitValue($0, name) }) { return Unmanaged.passRetained(v.takeUnretainedValue()).autorelease() }
+  guard let n = UInt(name.substring(from: 3)), let p = UnsafeRawPointer(bitPattern: n) else { return nil }
+  return OKCustom.get(unsafeBitCast(p, to: ObjectIdentifier.self)).map { Unmanaged.passRetained($0).autorelease() } }
 func okWatch<T>(_ o: AnyObject, _ t: [any UITraitDefinition.Type], _ handler: @escaping (T, UITraitCollection) -> ()) -> any UITraitChangeRegistration {
   unsafeBitCast(okRegister(o, okNames(t)) { o, p in if let o = o as? T { handler(o, p) } }.takeUnretainedValue(), to: (any UITraitChangeRegistration).self) }
 func okForget(_ o: NSObject, _ r: any UITraitChangeRegistration) { _ = o.perform(Selector(("unregisterForTraitChanges:")), with: r) }
@@ -174,6 +184,9 @@ extension UIViewController: UITraitChangeObservable {
   public var traitOverrides: UITraitOverrides { get { UITraitOverrides(owner: self) } set { } }
 }
 extension UIPresentationController { public var traitOverrides: UITraitOverrides { get { UITraitOverrides(owner: self) } set { } } }
+extension UIPresentationController: UITraitChangeObservable {
+  nonisolated public func registerForTraitChanges<T: UITraitEnvironment>(_ t: [any UITraitDefinition.Type], handler: @escaping (T, UITraitCollection) -> ()) -> any UITraitChangeRegistration { okWatch(self, t, handler) }
+  nonisolated public func unregisterForTraitChanges(_ r: any UITraitChangeRegistration) { okForget(self, r) } }
 
 // MARK: traits as SwiftUI environment values
 public protocol UITraitBridgedEnvironmentKey: EnvironmentKey {

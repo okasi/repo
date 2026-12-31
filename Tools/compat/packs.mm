@@ -3,6 +3,7 @@
 // Here those parts of a name are worked out and replaced by a reference to a made-up
 // type that stands for the result, so the runtime can carry on with the rest.
 #import <Foundation/Foundation.h>
+#include "scan.h"
 #include <exception>
 #include <dlfcn.h>
 #include <mach/mach.h>
@@ -469,7 +470,7 @@ extern "C" char *ok_protocol(const char *name) { std::string t = Decoder::spelle
 
 extern "C" Name ok_packs(const char *p, size_t n, const void *const *args, const void *const *fn) {
     bool pack = false, objc = false;
-    for (size_t i = 0; i + 1 < n; i++) {
+    for (size_t i = OKNextMark(p, 0, n); i + 1 < n; i = OKNextMark(p, i + 1, n)) {
         uint8_t b = p[i];
         if (b == 12) { pack = objc = true; break; }
         if (b && b < 0x18) { if ((b == 1 || b == 2) && i + 5 < n && p[i + 5] == 'y') { int32_t r; memcpy(&r, p + i + 1, 4); const char *d = p + i + 1 + r; if (b == 2) d = *(const char *const *)d; if (d && isNewer(d)) { pack = true; break; } } i += 4; }

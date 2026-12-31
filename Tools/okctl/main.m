@@ -1617,12 +1617,13 @@ int main(int argc, char *argv[]) {
             return 0;
         }
         if ([cmd isEqual:@"apply"]) { OKApply(NO); return 0; }
-        if ([cmd isEqual:@"teardown"]) { OKApply(YES); notify_post("com.okasi.okasikit/lowpower-restore"); notify_post(OK_NOTIFY_CONT_TEARDOWN); return 0; }
+        if ([cmd isEqual:@"teardown"]) { OKApply(YES); notify_post("com.okasi.okasikit/lowpower-restore"); notify_post(OK_NOTIFY_CONT_TEARDOWN); [NSFileManager.defaultManager removeItemAtPath:OK_PREPARED_DIR error:nil]; return 0; }
         if ([cmd isEqual:@"containers"]) return OKContainersCLI(argc, argv);
         if ([cmd isEqual:@"net"]) return OKNetRun();
         if ([cmd isEqual:@"hotspot"]) return OKDevicesCLI(argc, argv);
         if ([cmd isEqual:@"keychain-erase"] && argc == 3) return OKKeychainErase(@(argv[2]));
         if ([cmd isEqual:@"set"]) return OKSetCLI(argc, argv);
+        if ([cmd isEqual:@"compat"] && argc > 2 && !strcmp(argv[2], "prepare")) return OKCompatPrepareCLI();
         if ([cmd isEqual:@"compat"]) return OKCompatCLI(argc > 2 ? !strcmp(argv[2], "-vv") ? 2 : !strcmp(argv[2], "-v") : 0);
         if ([cmd isEqual:@"clean"]) { OKClean(); return 0; }
         if ([cmd isEqual:@"history"]) return OKHistoryCLI(argc > 2 ? @(argv[2]) : @"show");

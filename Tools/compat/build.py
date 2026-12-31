@@ -63,7 +63,7 @@ demangle = lambda names: subprocess.run(['xcrun', 'swift-demangle', '-compact'],
 
 def norm(d):
     d = d.replace('OKAs_', '').replace('@Sendable ', '').replace('__C.', '')
-    d = re.sub(r'\b(OKShim|Swift|SwiftUI|WidgetKit|UIKit|Observation|Synchronization|Accessibility|PhotosUI|AppIntents|DeveloperToolsSupport|Charts|Dispatch|Symbols|TipKit|CryptoKit|Foundation|Vision|XPC|Network|StoreKit|MapKit|_MapKit_SwiftUI|FinanceKit|MarketplaceKit|CoreTransferable|AuthenticationServices|ExtensionFoundation|PencilKit|LocalAuthentication|_StringProcessing|CoreGraphics|Translation|SwiftData|LiveCommunicationKit|VisionKit|RealityKit|RealityFoundation|HealthKit|WebKit|AVFoundation|_PhotosUI_SwiftUI|ObjectiveC)\.', '', d)
+    d = re.sub(r'\b(OKShim|Swift|SwiftUI|WidgetKit|UIKit|Observation|Synchronization|Accessibility|PhotosUI|AppIntents|DeveloperToolsSupport|Charts|Dispatch|Symbols|TipKit|CryptoKit|Foundation|Vision|XPC|Network|StoreKit|MapKit|_MapKit_SwiftUI|FinanceKit|MarketplaceKit|CoreTransferable|AuthenticationServices|ExtensionFoundation|ContactProvider|PencilKit|LocalAuthentication|_StringProcessing|CoreGraphics|Translation|SwiftData|LiveCommunicationKit|VisionKit|RealityKit|RealityFoundation|HealthKit|WebKit|AVFoundation|_PhotosUI_SwiftUI|ObjectiveC)\.', '', d)
     d = re.sub(r'\(extension in \w+\):', '', d)
     d = re.sub(r' in \w+$', '', d)
     return re.sub(r'\s+', ' ', d)
@@ -162,6 +162,15 @@ for _ in range(struct.unpack_from('<I', code, 16)[0]):
         for a, b in ((b'TIONV', b'tionV'), (b'highPRIOR', b'highPrior'), (b'STURe_9', b'sture_9'), (b'kINd8', b'kind8')):
             assert code.count(a, start, start + length) == 1
             code[start:start + length] = code[start:start + length].replace(a, b)
+# Apps look in UIKit and Network for what iOS 16 has in these. dyld then asks library after library, ours first: passing
+# theirs on saves it the way through all the others.
+at = 32; passed = 0
+for _ in range(struct.unpack_from('<I', code, 16)[0]):
+    cmd, size, name = struct.unpack_from('<III', code, at)
+    if cmd == 0xC and code[at + name:at + size].split(b'\0')[0].decode() in ('/usr/lib/swift/libswiftUIKit.dylib', '/usr/lib/swift/libswiftNetwork.dylib', '/usr/lib/swift/libswiftCoreGraphics.dylib'):
+        struct.pack_into('<I', code, at, 0x8000001F); passed += 1   # LC_REEXPORT_DYLIB
+    at += size
+assert passed == 3
 open(lib, 'wb').write(code)
 sh('ldid', '-S', lib)
 exported = set(re.findall(r'\s(_\S+)', sh('xcrun', 'dyld_info', '-exports', lib)))
